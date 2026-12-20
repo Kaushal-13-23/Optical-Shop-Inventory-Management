@@ -66,11 +66,28 @@ npm run setup:sheets
 npm run setup:sheets -- --force
 ```
 
-**Production setup guard:** When `APP_ENV=production`, `npm run setup:sheets` refuses to run unless you pass `--confirm-production` **and** interactively type the exact spreadsheet title:
+**Production one-off setup (strictly guarded):**
 
-```bash
-npm run setup:sheets -- --confirm-production
+1. Copy `.env.production.setup.example` to `.env.production.setup` (git-ignored) and fill in NEW production values (seed passwords must be >= 12 characters and must not match any development password).
+2. Run a read-only dry run first (`--env-file` loads only that file and overrides `.env.local` values for the run):
+
+```powershell
+npm run setup:sheets -- --env-file .env.production.setup --dry-run
 ```
+
+3. Run the live setup once (when `APP_ENV=production`, `--force` is unconditionally rejected, `--confirm-production` is required, you must type the exact spreadsheet title interactively, and all six target worksheets must be empty):
+
+```powershell
+npm run setup:sheets -- --env-file .env.production.setup --confirm-production
+```
+
+4. Verify strictly read-only (prints headers, row counts, `Users` usernames & roles only, and lens variety counts — never hashes or secrets):
+
+```powershell
+npm run verify:sheets -- --env-file .env.production.setup
+```
+
+5. Securely delete `.env.production.setup` immediately afterwards.
 
 ## 4. Local Development & Quality Checks
 
