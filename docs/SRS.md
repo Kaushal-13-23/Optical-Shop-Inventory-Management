@@ -480,6 +480,7 @@ This baseline preserves all items in the brief and makes these explicit changes 
 - Added server-side price authority (FR-BILL-06), discount cap, and IST date handling.
 - Added rupee glyph font requirement for the PDF, login throttling, CSRF origin check and session lifetime.
 - Documented shop identity as configuration rather than a seventh worksheet (A-05).
+- Implemented "middleware" in FR-AUTH-03 as `proxy.ts` (Next.js 16 convention).
 
 ### 10.4 Open Issues for Stakeholder Confirmation
 
