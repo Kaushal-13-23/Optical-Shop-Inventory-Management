@@ -1,114 +1,122 @@
 # Optical Shop Inventory Management & Non-GST POS Billing System
 
-Baseline web application built against [docs/SRS.md](docs/SRS.md) (v1.0.0) using Next.js (App Router), TypeScript (`strict: true`), Tailwind CSS, Recharts, `lucide-react`, Zod, `bcryptjs`, `jose`, `googleapis` (Sheets API v4 via Service Account), `@vercel/blob` (v3), and `pdf-lib` + `@pdf-lib/fontkit` with bundled OFL Noto Sans TTF fonts (`assets/fonts/`, includes rupee glyph `₹`).
+Production-ready single-store retail ERP built against [docs/SRS.md](docs/SRS.md) (v1.1.0) using Next.js (App Router, Next.js 16 `proxy.ts`), TypeScript (`strict: true`), Tailwind CSS, Recharts, `lucide-react`, Zod, `bcryptjs`, `jose`, `googleapis` (Sheets API v4 via Service Account), `@vercel/blob` (v3), and `pdf-lib` + `@pdf-lib/fontkit` with bundled OFL Noto Sans TTF fonts (`assets/fonts/`, includes the Indian rupee glyph `₹`).
 
-Target deployment: Vercel serverless (Node.js 20+). No GST/tax fields, no returns/refunds, no invoice editing or voiding, no email dispatch (removed from v1.0.0 at owner request), and no automated WhatsApp Business API sending.
+For day-to-day store staff workflows, see [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+Out of scope in v1.1.0: GST/tax computation, returns/refunds, invoice editing/voiding, email dispatch (removed at owner request), multi-store operation, offline mode, and WhatsApp Business API automation.
 
 ## Prerequisites
 
 - Node.js 20+ and npm
-- A Google Cloud project with the **Google Sheets API** enabled
-- Two separate Google Spreadsheets: one for **Development/Preview** and one for **Production** (DEP-01)
-- A Vercel account with separate Blob stores for Preview and Production (DEP-01)
+- Google Cloud project with **Google Sheets API** enabled
+- Two **separate** Google Spreadsheets: **Development/Preview** and **Production** (DEP-01)
+- Vercel account with **separate** Blob stores for Preview and Production (DEP-01)
 
-## 1. Google Cloud Service Account Setup
+## 1. Google Cloud Service Account Setup & Sheet Sharing
 
 1. Open Google Cloud Console and select or create a project.
 2. Enable **Google Sheets API** under **APIs & Services > Library**.
-3. Go to **IAM & Admin > Service Accounts** and create a new service account.
-4. Open the service account, go to **Keys > Add Key > Create new key > JSON**, and download the file locally.
-5. **Never commit the JSON key file.** Copy:
-   - `client_email` -> `GOOGLE_SERVICE_ACCOUNT_EMAIL`
-   - `private_key` -> `GOOGLE_PRIVATE_KEY` (keep newlines escaped as `\n` inside quotes)
-6. Delete the local JSON file after configuring your environment variables, or keep it outside the repository.
+3. Go to **IAM & Admin > Service Accounts** and create a service account.
+4. Open **Keys > Add Key > Create new key > JSON** and download the file locally. **Never commit it.**
+5. Copy `client_email` -> `GOOGLE_SERVICE_ACCOUNT_EMAIL` and `private_key` -> `GOOGLE_PRIVATE_KEY` (preserving escaped `\n` inside quotes).
+6. Delete the local JSON key once configured in `.env.local` and Vercel.
+7. Share each Google Spreadsheet with `GOOGLE_SERVICE_ACCOUNT_EMAIL` as **Editor**, keeping general access **Restricted** (NFR-SEC-06).
+8. Copy the spreadsheet ID from its URL into `GOOGLE_SHEET_ID`.
 
-## 2. Share the Spreadsheet with the Service Account
+## 2. Environment Variables (SRS Section 8)
 
-1. Create a blank Google Spreadsheet for Development/Preview (and a separate one for Production).
-2. Click **Share**, paste the Service Account email (`GOOGLE_SERVICE_ACCOUNT_EMAIL`), grant **Editor** access, and keep general access set to **Restricted** (NFR-SEC-06).
-3. Copy the spreadsheet ID from the URL (`https://docs.google.com/spreadsheets/d/<ID>/edit`) into `GOOGLE_SHEET_ID`.
+Copy `.env.example` to `.env.local` for local development. Never commit `.env*` files other than `.env.example`.
 
-## 3. Environment Variables (SRS Section 8)
+| Variable                                                         | Local / Dev      | Vercel Preview     | Vercel Production  | Purpose                                                            |
+| ---------------------------------------------------------------- | ---------------- | ------------------ | ------------------ | ------------------------------------------------------------------ |
+| `APP_ENV`                                                        | `development`    | `development`      | `production`       | Controls safety guards in `setup:sheets` & test placeholders.      |
+| `TZ` / `APP_TIMEZONE`                                            | `Asia/Kolkata`   | `Asia/Kolkata`     | `Asia/Kolkata`     | IST timezone for dates & `INV-YYYYMM-NNNN` sequence (DR-04).       |
+| `SESSION_SECRET`                                                 | Unique 32+ bytes | Unique 32+ bytes   | Unique 32+ bytes   | Signs 8h HS256 JWT cookies (`openssl rand -hex 32`).               |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL`                                   | Dev SA email     | Preview SA email   | Prod SA email      | Service Account identity.                                          |
+| `GOOGLE_PRIVATE_KEY`                                             | Dev private key  | Preview key        | Prod key           | Escaped `\n` PEM private key.                                      |
+| `GOOGLE_SHEET_ID`                                                | Dev sheet ID     | Preview sheet ID   | Prod sheet ID      | Target spreadsheet (never shared across envs).                     |
+| `BLOB_READ_WRITE_TOKEN`                                          | Dev Blob token   | Preview Blob token | Prod Blob token    | Vercel Blob storage token for invoice PDFs.                        |
+| `SHOP_NAME`, `SHOP_ADDRESS`, `SHOP_PHONE`, `INVOICE_FOOTER_NOTE` | Test or real     | Test values        | Real shop identity | Printed on invoice PDFs & WhatsApp messages (A-05).                |
+| `INVOICE_PAPER_SIZE`                                             | `A4` or `A5`     | `A4` or `A5`       | `A4` or `A5`       | Default PDF page layout (`A4` default).                            |
+| `DEFAULT_COUNTRY_CODE`                                           | `91`             | `91`               | `91`               | Prepended to 10-digit Indian mobile numbers (A-02).                |
+| `SEED_SUPER_ADMIN_USERNAME` / `SEED_SUPER_ADMIN_PASSWORD`        | Setup only       | **Omit**           | **Omit**           | First-time seed for `USR-001` (`SUPER_ADMIN`). Remove after setup. |
+| `SEED_ADMIN_USERNAME` / `SEED_ADMIN_PASSWORD`                    | Setup only       | **Omit**           | **Omit**           | First-time seed for `USR-002` (`ADMIN`). Remove after setup.       |
 
-Copy `.env.example` to `.env.local` for local development and fill in your real values. Never commit `.env.local` or any `.env*` file other than `.env.example`.
-
-| Variable                                                         | Purpose                                                                                                                                   |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_ENV`                                                        | `development` (default) or `production`. Enables production confirmation guard in `scripts/setup-sheets.ts`.                              |
-| `TZ` / `APP_TIMEZONE`                                            | Set to `Asia/Kolkata` for all IST date and invoice numbering logic (DR-04).                                                               |
-| `SESSION_SECRET`                                                 | Signs JWT session cookies (minimum 32 random bytes, e.g. `openssl rand -hex 32`).                                                         |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL`                                   | Google Service Account email identity.                                                                                                    |
-| `GOOGLE_PRIVATE_KEY`                                             | Service Account private key with escaped `\n` newlines.                                                                                   |
-| `GOOGLE_SHEET_ID`                                                | Spreadsheet ID (distinct per environment).                                                                                                |
-| `BLOB_READ_WRITE_TOKEN`                                          | Vercel Blob read/write token (distinct per environment).                                                                                  |
-| `SHOP_NAME`, `SHOP_ADDRESS`, `SHOP_PHONE`, `INVOICE_FOOTER_NOTE` | Shop branding printed on PDFs and WhatsApp messages (A-05).                                                                               |
-| `INVOICE_PAPER_SIZE`                                             | `A4` (default) or `A5` invoice layout.                                                                                                    |
-| `DEFAULT_COUNTRY_CODE`                                           | Defaults to `91` for 10-digit Indian mobile numbers (A-02).                                                                               |
-| `SEED_SUPER_ADMIN_USERNAME`, `SEED_SUPER_ADMIN_PASSWORD`         | Used only by `scripts/setup-sheets.ts` to seed `SUPER_ADMIN` (`USR-001`). Username: 3-32 lowercase `[a-z0-9._-]`; password: min 10 chars. |
-| `SEED_ADMIN_USERNAME`, `SEED_ADMIN_PASSWORD`                     | Used only by `scripts/setup-sheets.ts` to seed `ADMIN` (`USR-002`). Same format rules. Do not store seed vars in deployed runtime envs.   |
-
-## 4. Run the Sheet Setup Script (DEP-02)
-
-Validate environment variables for the current phase (default `--phase 0`; later-phase variables are reported as `DEFERRED`):
+Validate your environment for the target phase (default `--phase 0`; use `--phase 5` for full runtime validation):
 
 ```bash
 npm run check:env
 npm run check:env -- --phase 5
 ```
 
-Preview what the script will configure without touching Google Sheets:
+## 3. Running the Sheet Setup Script Safely (DEP-02)
 
 ```bash
+# 1. Read-only inspection (shows tabs, empty Sheet1 handling, seed validation)
 npm run setup:sheets -- --dry-run
-```
 
-Apply the schema, enum validations, plain-text phone column formatting, header protections, and initial seed (`SUPER_ADMIN`, `ADMIN`, and 7 standard lens varieties) to your development spreadsheet:
-
-```bash
+# 2. First live run on development (APP_ENV=development)
 npm run setup:sheets
-```
 
-The script automatically loads `.env.local` if present, safely renames or deletes an empty default `Sheet1` tab (leaving it untouched if it contains data), and enforces two safety guards:
+# 3. Verify safety guard refuses to overwrite existing data (expect exit code 1)
+npm run setup:sheets
 
-- If `APP_ENV=production`, it refuses to run unless `--confirm-production` is passed and you type the exact spreadsheet title interactively.
-- If any of the six target worksheets already contains data rows, it refuses to run unless you pass `--force` (development only):
-
-```bash
+# 4. Development-only idempotency check (no duplicate users, lenses, or protections)
 npm run setup:sheets -- --force
 ```
 
-With `--force`, the script remains idempotent: existing data is preserved, headers/validations/protections are re-verified without duplication, existing users are never overwritten, and standard lens rows are only inserted when `Lens_Catalog` is empty.
+**Production setup guard:** When `APP_ENV=production`, `npm run setup:sheets` refuses to run unless you pass `--confirm-production` **and** interactively type the exact spreadsheet title:
 
-## 5. Local Development
+```bash
+npm run setup:sheets -- --confirm-production
+```
+
+## 4. Local Development & Quality Checks
 
 ```bash
 npm install
 cp .env.example .env.local
-# Populate .env.local with dev credentials
+# Fill in dev credentials locally
 npm run dev
 ```
 
-Useful verification commands:
+Verification suite (also executed automatically on every PR by `.github/workflows/ci.yml`):
 
 ```bash
 npm run typecheck
 npm run lint
-npm run format:check
 npm run test
 npm run build
+npm run format:check
 ```
 
-## 6. Vercel Deployment (DEP-01, DEP-03)
+## 5. Vercel Deployment Steps (DEP-01, DEP-03)
 
-1. Import the repository into Vercel with Node.js 20+ runtime.
-2. Create **separate** Google Spreadsheets and Vercel Blob stores for **Preview** and **Production**. Preview must never point at production data.
-3. Add all environment variables from SRS Section 8 in Vercel Project Settings, scoped separately to Preview and Production. Omit `SEED_SUPER_ADMIN_*` from Vercel runtime variables.
-4. `vercel.json` configures `/api/invoices` with `maxDuration: 30` (exceeds the 15-second minimum in DEP-03).
-5. Run `npm run setup:sheets` once against the Production spreadsheet (with production env vars locally) before opening the app to staff.
+1. Connect this GitHub repository to Vercel (Node.js 20+ runtime).
+2. Provision **separate** spreadsheets and Vercel Blob stores for **Preview** and **Production**. Preview must never touch production data.
+3. Configure all environment variables from Section 2 in Vercel Project Settings, scoped separately to Preview and Production. **Do not add `SEED_*` variables to Vercel runtime environments.**
+4. Run `npm run setup:sheets -- --confirm-production` **once** from a trusted local machine pointing at the Production spreadsheet (with `APP_ENV=production` and temporary `SEED_*` credentials), then remove the `SEED_*` credentials from your machine.
+5. Deploy `main`. `vercel.json` sets `maxDuration: 30` for `/api/invoices` (exceeds DEP-03's 15s requirement), and `next.config.ts` traces `./assets/fonts/**/*` into the serverless bundle and sets strict security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`).
 
-## Known Operational Limitations (v1.0.0)
+## 6. First Login & Password Change
 
-- **Login throttling (FR-AUTH-06):** Failed-login lockouts are tracked in memory per warm serverless instance without an external store. Across cold starts or concurrent instances, throttling is best-effort; accepted for single-counter load (A-03).
-- **Google Sheets concurrency (R-01):** Billing re-reads affected stock cells immediately before an atomic `values.batchUpdate` and aborts with `409 Conflict` on mismatch. A small residual race window remains, accepted for 1 to 3 simultaneous terminals (A-03).
-- **Sheets API quotas (R-02):** All access is routed through `src/lib/sheets.ts` using `batchGet`/`batchUpdate` and retries HTTP 429/503 with exponential backoff up to 3 times.
-- **PDF retention:** Hosted PDFs in Vercel Blob are retained indefinitely in v1.0.0 and use cryptographically random suffixes as bearer links (NFR-SEC-04, R-03).
+1. Visit `/login` and sign in with the seeded `SUPER_ADMIN` (`USR-001`) and `ADMIN` (`USR-002`) accounts.
+2. Immediately click **Password** in the top status bar for both accounts and replace the initial seed passwords (minimum 10 characters).
+3. Use `/users` (as `SUPER_ADMIN`) to add individual staff accounts and disable shared logins.
+
+## 7. Backup & Maintenance
+
+- **Google Sheets Revision History:** Built-in point-in-time recovery.
+- **Monthly Export (NFR-REL-03):** On the 1st of every month, download the Production spreadsheet (`File > Download > Microsoft Excel (.xlsx)`) and store it in an encrypted backup location outside the repo.
+- **Annual Archiving (R-05):** Archive previous financial years' `Invoices` rows to a separate spreadsheet annually to keep Sheets read times fast.
+
+## 8. Troubleshooting & Known Limitations
+
+- **HTTP 429 / quota errors from Google Sheets (R-02):** `src/lib/sheets.ts` batches reads/writes and retries 429/503 with exponential backoff up to 3 times. Wait 15–30 seconds and retry if exhausted.
+- **Per-instance login throttling (FR-AUTH-06):** Lockouts (5 failed attempts -> 15 min) are tracked in memory per warm serverless instance (no Redis/KV store). Accepted under single-counter load (A-03).
+- **Concurrent billing race window (R-01):** Billing re-reads affected stock cells immediately before an atomic `values.batchUpdate` and returns `409 Conflict` on mismatch. Accepted for 1 to 3 simultaneous terminals (A-03).
+- **Hosted PDF bearer links (NFR-SEC-04, R-03):** PDFs use 128-bit random hex tokens (`invoices/<invoice_no>-<token>.pdf`) and are retained indefinitely in v1.1.0.
+- **`FONT ENOENT` in serverless PDF:** Verify `outputFileTracingIncludes` remains configured in `next.config.ts` and `assets/fonts/` is committed.
+- **WhatsApp opens blank or wrong number:** Ensure customer mobile is a valid 10-digit Indian number (`6`–`9` prefix) or includes explicit `+country_code`.
+- **Disabled user still briefly logged in:** Active-user status cache TTL is at most 60 seconds (FR-AUTH-05); access is revoked within 60 seconds across instances (and immediately on the instance handling the disable).

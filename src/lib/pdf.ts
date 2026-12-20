@@ -141,8 +141,8 @@ export async function generateInvoicePdf(
   pdfDoc.setSubject('Retail Cash Memo');
 
   const { regular, bold } = loadFontBytes();
-  const fontRegular = await pdfDoc.embedFont(regular, { subset: false });
-  const fontBold = await pdfDoc.embedFont(bold, { subset: false });
+  const fontRegular = await pdfDoc.embedFont(regular, { subset: true });
+  const fontBold = await pdfDoc.embedFont(bold, { subset: true });
 
   // Column widths sum to contentWidth
   const colSkuW = Math.round(contentWidth * (isA5 ? 0.22 : 0.19));
