@@ -16,6 +16,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check:env": "tsx scripts/check-env.ts",
     "setup:sheets": "tsx scripts/setup-sheets.ts"
   },
   "dependencies": {
