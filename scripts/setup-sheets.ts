@@ -3,30 +3,40 @@
  *
  * Actions:
  * 1. Loads .env.local (if present) without overriding already-set process env vars.
- * 2. Inspects existing worksheets and counts data rows (row 2+).
- * 3. Refuses to mutate if any of the 6 worksheets already has data rows, unless --force is passed.
- * 4. Safely renames or deletes the default empty Sheet1 tab (never deletes it if non-empty).
- * 5. Creates missing worksheets among the 6 required sheets.
- * 6. Writes exact Row 1 column headers per SRS Section 3.
- * 7. Applies enum data-validation dropdowns (rows 2..5000), plain-text phone format, and
+ * 2. Validates APP_ENV (development | production, default development).
+ *    In production, refuses to run unless --confirm-production is passed AND the operator
+ *    interactively types the exact spreadsheet title.
+ * 3. Validates seed user env vars (username: ^[a-z0-9._-]{3,32}$, password: min 10 chars),
+ *    naming failing variables without ever printing their values.
+ * 4. Inspects existing worksheets and counts data rows (row 2+).
+ * 5. Refuses to mutate if any of the 6 worksheets already has data rows, unless --force is passed.
+ * 6. Safely renames or deletes the default empty Sheet1 tab (never deletes it if non-empty).
+ * 7. Creates missing worksheets among the 6 required sheets.
+ * 8. Writes exact Row 1 column headers per SRS Section 3.
+ * 9. Applies enum data-validation dropdowns (rows 2..5000), plain-text phone format, and
  *    warning-only Row 1 header protections.
- * 8. Seeds the first SUPER_ADMIN (bcrypt cost 12) if Users is empty.
- * 9. Seeds the 7 standard lens varieties (FR-LENS-01) if Lens_Catalog is empty.
+ * 10. Idempotently seeds two accounts (never overwrites existing users, bcrypt cost 12):
+ *     - SEED_SUPER_ADMIN_USERNAME / SEED_SUPER_ADMIN_PASSWORD (SUPER_ADMIN, USR-001)
+ *     - SEED_ADMIN_USERNAME / SEED_ADMIN_PASSWORD (ADMIN, USR-002)
+ * 11. Seeds the 7 standard lens varieties (FR-LENS-01) if Lens_Catalog is empty.
  *
- * Never prints secrets, passwords, or private keys.
+ * Never prints secrets, passwords, private keys, or the spreadsheet ID.
  *
  * Usage:
  *   npm run setup:sheets -- --dry-run
  *   npm run setup:sheets
  *   npm run setup:sheets -- --force
+ *   npm run setup:sheets -- --confirm-production
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline/promises';
+import { stdin as input, stdout as output } from 'node:process';
 import bcrypt from 'bcryptjs';
 import type { sheets_v4 } from 'googleapis';
 import { nowIstIso } from '../src/lib/dates';
-import { normalizeUsername } from '../src/lib/sanitize';
+import { getAppEnv } from '../src/lib/env';
 import {
   DEFAULT_EMPTY_SHEET_TITLE,
   SHEET_ENUM_VALIDATIONS,
@@ -44,7 +54,32 @@ import {
   writeAllSheetHeaders,
   type SheetName,
 } from '../src/lib/sheets';
-import { STANDARD_LENS_VARIETIES, type LensRecord } from '../src/types/domain';
+import { STANDARD_LENS_VARIETIES, type LensRecord, type UserRole } from '../src/types/domain';
+
+const USERNAME_RE = /^[a-z0-9._-]{3,32}$/;
+const MIN_PASSWORD_LENGTH = 10;
+
+interface SeedUserSpec {
+  role: UserRole;
+  defaultUserId: string;
+  usernameVar: 'SEED_SUPER_ADMIN_USERNAME' | 'SEED_ADMIN_USERNAME';
+  passwordVar: 'SEED_SUPER_ADMIN_PASSWORD' | 'SEED_ADMIN_PASSWORD';
+}
+
+const SEED_USER_SPECS: readonly SeedUserSpec[] = [
+  {
+    role: 'SUPER_ADMIN',
+    defaultUserId: 'USR-001',
+    usernameVar: 'SEED_SUPER_ADMIN_USERNAME',
+    passwordVar: 'SEED_SUPER_ADMIN_PASSWORD',
+  },
+  {
+    role: 'ADMIN',
+    defaultUserId: 'USR-002',
+    usernameVar: 'SEED_ADMIN_USERNAME',
+    passwordVar: 'SEED_ADMIN_PASSWORD',
+  },
+];
 
 const SEED_LENS_DEFS: ReadonlyArray<{
   sku_code: string;
@@ -121,10 +156,6 @@ const ALL_SHEETS: readonly SheetName[] = [
   SHEET_NAMES.STOCK_LOGS,
 ];
 
-/**
- * Minimal zero-dependency .env.local loader (Node 20+ compatible).
- * Existing process.env values always take precedence.
- */
 function loadEnvLocalIfPresent(): boolean {
   const envPath = path.resolve(process.cwd(), '.env.local');
   if (!fs.existsSync(envPath)) {
@@ -164,8 +195,98 @@ function hasSheetsCredentials(): boolean {
   );
 }
 
-function printOfflinePlan(): void {
-  console.log('Worksheets to ensure:');
+interface ValidatedSeedUser {
+  role: UserRole;
+  defaultUserId: string;
+  username: string;
+  password: string;
+}
+
+/**
+ * Validates seed username/password env vars without ever printing values.
+ * Returns validated credentials and any validation errors keyed by variable name only.
+ */
+function inspectSeedUsers(): { users: ValidatedSeedUser[]; errors: string[] } {
+  const users: ValidatedSeedUser[] = [];
+  const errors: string[] = [];
+  const seenUsernames = new Map<string, string>();
+
+  for (const spec of SEED_USER_SPECS) {
+    const rawUser = process.env[spec.usernameVar];
+    const rawPass = process.env[spec.passwordVar];
+    let specValid = true;
+
+    if (!rawUser || rawUser.trim().length === 0) {
+      errors.push(`${spec.usernameVar}: missing or empty`);
+      specValid = false;
+    } else if (rawUser.includes('PASTE_') || rawUser.includes('CHANGE_ME')) {
+      errors.push(`${spec.usernameVar}: still contains placeholder`);
+      specValid = false;
+    } else if (!USERNAME_RE.test(rawUser.trim())) {
+      errors.push(
+        `${spec.usernameVar}: must be 3 to 32 characters (lowercase letters, digits, dot, underscore, hyphen)`,
+      );
+      specValid = false;
+    }
+
+    if (!rawPass || rawPass.length === 0) {
+      errors.push(`${spec.passwordVar}: missing or empty`);
+      specValid = false;
+    } else if (rawPass.includes('PASTE_') || rawPass.includes('CHANGE_ME')) {
+      errors.push(`${spec.passwordVar}: still contains placeholder`);
+      specValid = false;
+    } else if (rawPass.length < MIN_PASSWORD_LENGTH) {
+      errors.push(`${spec.passwordVar}: must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      specValid = false;
+    }
+
+    if (specValid && rawUser && rawPass) {
+      const normalized = rawUser.trim();
+      const priorVar = seenUsernames.get(normalized);
+      if (priorVar) {
+        errors.push(`${spec.usernameVar}: must be different from ${priorVar}`);
+      } else {
+        seenUsernames.set(normalized, spec.usernameVar);
+        users.push({
+          role: spec.role,
+          defaultUserId: spec.defaultUserId,
+          username: normalized,
+          password: rawPass,
+        });
+      }
+    }
+  }
+
+  return { users, errors };
+}
+
+function nextUserId(existingIds: ReadonlySet<string>, preferredId: string): string {
+  if (!existingIds.has(preferredId)) {
+    return preferredId;
+  }
+  let maxNum = 0;
+  for (const id of existingIds) {
+    const match = /^USR-(\d+)$/.exec(id);
+    if (match?.[1]) {
+      maxNum = Math.max(maxNum, Number.parseInt(match[1], 10));
+    }
+  }
+  return `USR-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+function printOfflinePlan(appEnv: string, seedErrors: readonly string[]): void {
+  console.log(`Environment: APP_ENV=${appEnv}`);
+  if (appEnv === 'production') {
+    console.log(
+      'Production guard: live run will refuse unless --confirm-production is passed and the exact spreadsheet title is typed interactively.',
+    );
+  } else {
+    console.log(
+      'Environment guard: development mode (live run still refuses if target worksheets contain data rows unless --force is passed).',
+    );
+  }
+
+  console.log('\nWorksheets to ensure:');
   for (const name of ALL_SHEETS) {
     console.log(`  - ${name}: [${SHEET_HEADERS[name].join(', ')}]`);
   }
@@ -181,22 +302,55 @@ function printOfflinePlan(): void {
   console.log(
     `  - If "${DEFAULT_EMPTY_SHEET_TITLE}" exists and is completely empty, rename it to the first missing worksheet or delete it after target sheets exist. If non-empty, leave untouched with a warning.`,
   );
-  console.log('\nSeed policy (idempotent):');
   console.log(
-    '  - Users: seed initial SUPER_ADMIN (bcrypt cost 12) only if Users is empty (uses SEED_SUPER_ADMIN_USERNAME / PASSWORD).',
+    '\nSeed users (idempotent, bcrypt cost 12, status ACTIVE, never overwrites existing):',
   );
+  for (const spec of SEED_USER_SPECS) {
+    console.log(
+      `  - ${spec.defaultUserId} | role=${spec.role} | from ${spec.usernameVar} / ${spec.passwordVar}`,
+    );
+  }
+  if (seedErrors.length > 0) {
+    console.log('\nSeed validation errors (values suppressed):');
+    for (const e of seedErrors) {
+      console.log(`  - ${e}`);
+    }
+  } else {
+    console.log('\nSeed validation: OK (both user env pairs meet username/password rules).');
+  }
   console.log(
-    '  - Lens_Catalog: seed 7 standard lens varieties (FR-LENS-01) only if Lens_Catalog is empty.',
+    '\nSeed standard lens varieties (FR-LENS-01, created only if Lens_Catalog is empty):',
   );
   for (const l of SEED_LENS_DEFS) {
-    console.log(`    * ${l.sku_code} | ${l.variety} (${l.spec_index})`);
+    console.log(`  - ${l.sku_code} | ${l.variety} (${l.spec_index})`);
+  }
+}
+
+async function promptExactTitle(expectedTitle: string): Promise<boolean> {
+  if (!input.isTTY) {
+    console.error(
+      'Production guard: interactive terminal required to confirm the exact spreadsheet title.',
+    );
+    return false;
+  }
+  const rl = readline.createInterface({ input, output });
+  try {
+    const answer = await rl.question(
+      `Production safety check: type the exact spreadsheet title "${expectedTitle}" to continue: `,
+    );
+    return answer.trim() === expectedTitle;
+  } finally {
+    rl.close();
   }
 }
 
 async function run(): Promise<void> {
   const isDryRun = process.argv.includes('--dry-run');
   const isForce = process.argv.includes('--force');
+  const hasConfirmProduction = process.argv.includes('--confirm-production');
   const envLocalLoaded = loadEnvLocalIfPresent();
+  const appEnv = getAppEnv();
+  const seedCheck = inspectSeedUsers();
 
   if (isDryRun) {
     console.log('DRY RUN: no changes will be written to Google Sheets.\n');
@@ -206,7 +360,7 @@ async function run(): Promise<void> {
           ? 'Note: .env.local loaded, but Google Sheets credentials are incomplete; showing offline plan only.\n'
           : 'Note: .env.local not found and Google Sheets env vars are unset; showing offline plan only.\n',
       );
-      printOfflinePlan();
+      printOfflinePlan(appEnv, seedCheck.errors);
       return;
     }
 
@@ -218,11 +372,12 @@ async function run(): Promise<void> {
       }),
     );
 
+    const spreadsheetTitle = meta.data.properties?.title ?? 'Untitled';
     const existingTitles = (meta.data.sheets ?? [])
       .map((s) => s.properties?.title)
       .filter((t): t is string => typeof t === 'string');
 
-    console.log(`Connected to spreadsheet: "${meta.data.properties?.title ?? 'Untitled'}"`);
+    console.log(`Connected to spreadsheet: "${spreadsheetTitle}"`);
     console.log(`Existing tabs (${existingTitles.length}): [${existingTitles.join(', ')}]\n`);
 
     const existingTargets = ALL_SHEETS.filter((name) => existingTitles.includes(name));
@@ -253,23 +408,49 @@ async function run(): Promise<void> {
 
     if (nonEmptyTargets.length > 0 && !isForce) {
       console.log(
-        `\nSafety guard: live run without --force would refuse because data exists in: ${nonEmptyTargets.join(', ')}.`,
+        `\nData safety guard: live run without --force would refuse because data exists in: ${nonEmptyTargets.join(', ')}.`,
       );
     }
 
     console.log('\nPlanned configuration:');
-    printOfflinePlan();
+    printOfflinePlan(appEnv, seedCheck.errors);
     return;
   }
 
-  // Live run
+  // Live run: validate seed variables before touching Sheets (never print values)
+  if (seedCheck.errors.length > 0) {
+    console.error('Refusing to run: invalid seed environment variables:');
+    for (const err of seedCheck.errors) {
+      console.error(`  - ${err}`);
+    }
+    process.exit(1);
+  }
+
   const { client, spreadsheetId } = getSheetsClient();
   const meta = await withSheetsRetry(() =>
     client.spreadsheets.get({
       spreadsheetId,
-      fields: 'sheets(properties(sheetId,title),protectedRanges(range,description))',
+      fields:
+        'properties.title,sheets(properties(sheetId,title),protectedRanges(range,description))',
     }),
   );
+
+  const spreadsheetTitle = meta.data.properties?.title ?? 'Untitled';
+
+  // Production environment guard
+  if (appEnv === 'production') {
+    if (!hasConfirmProduction) {
+      console.error(
+        `Refusing to run: APP_ENV=production targeting "${spreadsheetTitle}". Re-run with --confirm-production and type the exact spreadsheet title to proceed.`,
+      );
+      process.exit(1);
+    }
+    const confirmed = await promptExactTitle(spreadsheetTitle);
+    if (!confirmed) {
+      console.error('Refusing to run: spreadsheet title confirmation did not match.');
+      process.exit(1);
+    }
+  }
 
   const existingByTitle = new Map<string, { sheetId: number; hasHeaderProtection: boolean }>();
   for (const s of meta.data.sheets ?? []) {
@@ -283,7 +464,7 @@ async function run(): Promise<void> {
     }
   }
 
-  // Safety guard: refuse to run if any target worksheet already has data rows, unless --force
+  // Data safety guard: refuse if any target worksheet already has data rows, unless --force
   const existingTargets = ALL_SHEETS.filter((name) => existingByTitle.has(name));
   const dataCounts = await countDataRowsBySheet(existingTargets);
   const nonEmptyTargets = existingTargets.filter((name) => (dataCounts[name] ?? 0) > 0);
@@ -291,13 +472,14 @@ async function run(): Promise<void> {
   if (nonEmptyTargets.length > 0 && !isForce) {
     const summary = nonEmptyTargets.map((n) => `${n} (${dataCounts[n]} row(s))`).join(', ');
     console.error(
-      `Refusing to run: existing data rows detected in [${summary}]. Re-run with --force to update schema/protections idempotently without duplicating seed rows.`,
+      `Refusing to run: existing data rows detected in [${summary}]. Re-run with --force (development only) to update schema/protections idempotently without duplicating seed rows.`,
     );
     process.exit(1);
   }
 
-  // Handle default empty Sheet1 safely: rename to first missing worksheet if empty,
-  // or delete it after the 6 target sheets exist.
+  console.log(`Setting up spreadsheet: "${spreadsheetTitle}" (APP_ENV=${appEnv})`);
+
+  // Safely rename or delete default empty Sheet1
   let sheet1ToDeleteId: number | null = null;
   const sheet1Info = existingByTitle.get(DEFAULT_EMPTY_SHEET_TITLE);
   if (sheet1Info) {
@@ -380,7 +562,6 @@ async function run(): Promise<void> {
     }
   }
 
-  // Delete empty Sheet1 now that all target sheets exist
   if (sheet1ToDeleteId !== null) {
     await withSheetsRetry(() =>
       client.spreadsheets.batchUpdate({
@@ -393,11 +574,11 @@ async function run(): Promise<void> {
     console.log(`Deleted empty default worksheet "${DEFAULT_EMPTY_SHEET_TITLE}".`);
   }
 
-  // 2. Write exact headers in Row 1 (via src/lib/sheets.ts)
+  // 2. Write exact Row 1 headers via src/lib/sheets.ts
   await writeAllSheetHeaders(ALL_SHEETS);
   console.log('Verified Row 1 headers across all 6 worksheets.');
 
-  // 3. Apply frozen headers, header formatting, protections, enum validations, and text formats
+  // 3. Apply frozen headers, formatting, protections, enum validations, and text formats
   const formatRequests: sheets_v4.Schema$Request[] = [];
 
   for (const title of ALL_SHEETS) {
@@ -515,28 +696,28 @@ async function run(): Promise<void> {
     console.log('Applied header formatting, protections, enum validations, and text formats.');
   }
 
-  // 4. Seed initial SUPER_ADMIN if Users sheet is empty
+  // 4. Idempotently seed SUPER_ADMIN (USR-001) and ADMIN (USR-002); never overwrite existing users
   const existingUsers = await listUsers();
-  if (existingUsers.length === 0) {
-    const rawUsername = process.env.SEED_SUPER_ADMIN_USERNAME;
-    const rawPassword = process.env.SEED_SUPER_ADMIN_PASSWORD;
-    if (!rawUsername || !rawPassword || rawPassword.length < 8) {
-      console.log(
-        'Skipped Super Admin seed: set SEED_SUPER_ADMIN_USERNAME and SEED_SUPER_ADMIN_PASSWORD (min 8 chars) to seed.',
-      );
-    } else {
-      const passwordHash = await bcrypt.hash(rawPassword, 12);
-      await appendUser({
-        user_id: 'USR-001',
-        username: normalizeUsername(rawUsername),
-        password_hash: passwordHash,
-        role: 'SUPER_ADMIN',
-        status: 'ACTIVE',
-      });
-      console.log(`Seeded initial SUPER_ADMIN user: ${normalizeUsername(rawUsername)}`);
+  const existingUsernames = new Set(existingUsers.map((u) => u.data.username));
+  const existingUserIds = new Set(existingUsers.map((u) => u.data.user_id));
+
+  for (const userSpec of seedCheck.users) {
+    if (existingUsernames.has(userSpec.username)) {
+      console.log(`Skipped ${userSpec.role} seed: account already exists (not overwritten).`);
+      continue;
     }
-  } else {
-    console.log(`Skipped Super Admin seed: Users already has ${existingUsers.length} row(s).`);
+    const userId = nextUserId(existingUserIds, userSpec.defaultUserId);
+    const passwordHash = await bcrypt.hash(userSpec.password, 12);
+    await appendUser({
+      user_id: userId,
+      username: userSpec.username,
+      password_hash: passwordHash,
+      role: userSpec.role,
+      status: 'ACTIVE',
+    });
+    existingUsernames.add(userSpec.username);
+    existingUserIds.add(userId);
+    console.log(`Seeded ${userSpec.role} account (${userId}).`);
   }
 
   // 5. Seed standard lens varieties if Lens_Catalog is empty (FR-LENS-01)

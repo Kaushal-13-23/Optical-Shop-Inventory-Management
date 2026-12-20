@@ -33,22 +33,31 @@ Target deployment: Vercel serverless (Node.js 20+). No GST/tax fields, no return
 
 Copy `.env.example` to `.env.local` for local development and fill in your real values. Never commit `.env.local` or any `.env*` file other than `.env.example`.
 
-| Variable                                                         | Purpose                                                                                              |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `TZ` / `APP_TIMEZONE`                                            | Set to `Asia/Kolkata` for all IST date and invoice numbering logic (DR-04).                          |
-| `SESSION_SECRET`                                                 | Signs JWT session cookies (minimum 32 random bytes, e.g. `openssl rand -hex 32`).                    |
-| `GOOGLE_SERVICE_ACCOUNT_EMAIL`                                   | Google Service Account email identity.                                                               |
-| `GOOGLE_PRIVATE_KEY`                                             | Service Account private key with escaped `\n` newlines.                                              |
-| `GOOGLE_SHEET_ID`                                                | Spreadsheet ID (distinct per environment).                                                           |
-| `BLOB_READ_WRITE_TOKEN`                                          | Vercel Blob read/write token (distinct per environment).                                             |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`               | Outbound SMTP transport for Nodemailer (FR-DISP-05).                                                 |
-| `EMAIL_FROM`                                                     | Verified sender email address.                                                                       |
-| `SHOP_NAME`, `SHOP_ADDRESS`, `SHOP_PHONE`, `INVOICE_FOOTER_NOTE` | Shop branding printed on PDFs and WhatsApp messages (A-05).                                          |
-| `INVOICE_PAPER_SIZE`                                             | `A4` (default) or `A5` invoice layout.                                                               |
-| `DEFAULT_COUNTRY_CODE`                                           | Defaults to `91` for 10-digit Indian mobile numbers (A-02).                                          |
-| `SEED_SUPER_ADMIN_USERNAME`, `SEED_SUPER_ADMIN_PASSWORD`         | Used only by `scripts/setup-sheets.ts` when `Users` is empty. Do not store in deployed runtime envs. |
+| Variable                                                         | Purpose                                                                                                                                   |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ENV`                                                        | `development` (default) or `production`. Enables production confirmation guard in `scripts/setup-sheets.ts`.                              |
+| `TZ` / `APP_TIMEZONE`                                            | Set to `Asia/Kolkata` for all IST date and invoice numbering logic (DR-04).                                                               |
+| `SESSION_SECRET`                                                 | Signs JWT session cookies (minimum 32 random bytes, e.g. `openssl rand -hex 32`).                                                         |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL`                                   | Google Service Account email identity.                                                                                                    |
+| `GOOGLE_PRIVATE_KEY`                                             | Service Account private key with escaped `\n` newlines.                                                                                   |
+| `GOOGLE_SHEET_ID`                                                | Spreadsheet ID (distinct per environment).                                                                                                |
+| `BLOB_READ_WRITE_TOKEN`                                          | Vercel Blob read/write token (distinct per environment).                                                                                  |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`               | Outbound SMTP transport for Nodemailer (FR-DISP-05).                                                                                      |
+| `EMAIL_FROM`                                                     | Verified sender email address.                                                                                                            |
+| `SHOP_NAME`, `SHOP_ADDRESS`, `SHOP_PHONE`, `INVOICE_FOOTER_NOTE` | Shop branding printed on PDFs and WhatsApp messages (A-05).                                                                               |
+| `INVOICE_PAPER_SIZE`                                             | `A4` (default) or `A5` invoice layout.                                                                                                    |
+| `DEFAULT_COUNTRY_CODE`                                           | Defaults to `91` for 10-digit Indian mobile numbers (A-02).                                                                               |
+| `SEED_SUPER_ADMIN_USERNAME`, `SEED_SUPER_ADMIN_PASSWORD`         | Used only by `scripts/setup-sheets.ts` to seed `SUPER_ADMIN` (`USR-001`). Username: 3-32 lowercase `[a-z0-9._-]`; password: min 10 chars. |
+| `SEED_ADMIN_USERNAME`, `SEED_ADMIN_PASSWORD`                     | Used only by `scripts/setup-sheets.ts` to seed `ADMIN` (`USR-002`). Same format rules. Do not store seed vars in deployed runtime envs.   |
 
 ## 4. Run the Sheet Setup Script (DEP-02)
+
+Validate environment variables for the current phase (default `--phase 0`; later-phase variables are reported as `DEFERRED`):
+
+```bash
+npm run check:env
+npm run check:env -- --phase 5
+```
 
 Preview what the script will configure without touching Google Sheets:
 
@@ -56,19 +65,22 @@ Preview what the script will configure without touching Google Sheets:
 npm run setup:sheets -- --dry-run
 ```
 
-Apply the schema, enum validations, plain-text phone column formatting, header protections, and initial seed (first `SUPER_ADMIN` + 7 standard lens varieties) to your development spreadsheet:
+Apply the schema, enum validations, plain-text phone column formatting, header protections, and initial seed (`SUPER_ADMIN`, `ADMIN`, and 7 standard lens varieties) to your development spreadsheet:
 
 ```bash
 npm run setup:sheets
 ```
 
-The script automatically loads `.env.local` if present, safely renames or deletes an empty default `Sheet1` tab (leaving it untouched if it contains data), and refuses to run if any of the six target worksheets already contains data rows unless you pass `--force`:
+The script automatically loads `.env.local` if present, safely renames or deletes an empty default `Sheet1` tab (leaving it untouched if it contains data), and enforces two safety guards:
+
+- If `APP_ENV=production`, it refuses to run unless `--confirm-production` is passed and you type the exact spreadsheet title interactively.
+- If any of the six target worksheets already contains data rows, it refuses to run unless you pass `--force` (development only):
 
 ```bash
 npm run setup:sheets -- --force
 ```
 
-With `--force`, the script remains idempotent: existing data is preserved, headers/validations/protections are re-verified without duplication, and seed rows are only inserted when `Users` or `Lens_Catalog` is empty.
+With `--force`, the script remains idempotent: existing data is preserved, headers/validations/protections are re-verified without duplication, existing users are never overwritten, and standard lens rows are only inserted when `Lens_Catalog` is empty.
 
 ## 5. Local Development
 

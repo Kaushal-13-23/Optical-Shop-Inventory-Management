@@ -11,7 +11,10 @@ const baseSheetsSchema = z.object({
   GOOGLE_SHEET_ID: z.string().min(1),
 });
 
+const appEnvSchema = z.enum(['development', 'production']).default('development');
+
 const serverEnvSchema = baseSheetsSchema.extend({
+  APP_ENV: appEnvSchema,
   APP_TIMEZONE: z.string().default('Asia/Kolkata'),
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
   BLOB_READ_WRITE_TOKEN: z.string().min(1),
@@ -31,8 +34,21 @@ const serverEnvSchema = baseSheetsSchema.extend({
     .default('91'),
 });
 
+export type AppEnv = z.infer<typeof appEnvSchema>;
 export type SheetsEnv = z.infer<typeof baseSheetsSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+/**
+ * Loads APP_ENV (development or production, defaults to development).
+ */
+export function getAppEnv(): AppEnv {
+  assertServerContext();
+  const parsed = appEnvSchema.safeParse(process.env.APP_ENV);
+  if (!parsed.success) {
+    throw new Error('APP_ENV must be either "development" or "production"');
+  }
+  return parsed.data;
+}
 
 function assertServerContext(): void {
   if (typeof window !== 'undefined') {
