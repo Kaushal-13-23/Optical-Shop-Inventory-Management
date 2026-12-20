@@ -1,12 +1,22 @@
-import { PlaceholderPage } from '@/components/ui/PlaceholderPage';
+import { redirect } from 'next/navigation';
+import { LensesManager } from '@/components/inventory/LensesManager';
+import { getServerSession, isSuperAdmin } from '@/lib/rbac';
+import { listLensesWithFilters } from '@/services/inventory.service';
 
-export default function LensesPage() {
+export const dynamic = 'force-dynamic';
+
+export default async function LensesPage() {
+  const session = await getServerSession();
+  if (!session) {
+    redirect('/login');
+  }
+
+  const superAdmin = isSuperAdmin(session.role);
+  const { lenses, varieties } = await listLensesWithFilters({
+    includeArchived: superAdmin,
+  });
+
   return (
-    <PlaceholderPage
-      title="Lens Inventory"
-      phase="Phase 2"
-      requirements="FR-LENS-01 to FR-LENS-05"
-      description="Standard and custom lens varieties, SKU management, stock updates with Stock_Logs, search, and stock-status filters will be built in Phase 2."
-    />
+    <LensesManager initialLenses={lenses} initialVarieties={varieties} isSuperAdmin={superAdmin} />
   );
 }

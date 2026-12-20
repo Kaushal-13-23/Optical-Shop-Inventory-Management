@@ -37,7 +37,7 @@ const NAV_ITEMS: readonly NavItem[] = [
   { href: '/billing', label: 'New Bill', icon: 'billing' },
   { href: '/lenses', label: 'Lenses', icon: 'lenses' },
   { href: '/frames', label: 'Frames', icon: 'frames' },
-  { href: '/frame-types', label: 'Frame Types', icon: 'frameTypes' },
+  { href: '/frame-types', label: 'Frame Types', icon: 'frameTypes', superAdminOnly: true },
   { href: '/invoices', label: 'Invoice History', icon: 'invoices' },
   { href: '/users', label: 'Users', icon: 'users', superAdminOnly: true },
 ];
