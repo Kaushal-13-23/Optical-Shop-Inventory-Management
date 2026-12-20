@@ -1,12 +1,25 @@
-import { PlaceholderPage } from '@/components/ui/PlaceholderPage';
+import { redirect } from 'next/navigation';
+import { InvoicesHistoryClient } from '@/components/invoices/InvoicesHistoryClient';
+import { getServerSession } from '@/lib/rbac';
+import { queryInvoices } from '@/services/billing.service';
 
-export default function InvoicesPage() {
+export const dynamic = 'force-dynamic';
+
+export default async function InvoicesPage() {
+  const session = await getServerSession();
+  if (!session) {
+    redirect('/login');
+  }
+
+  const initialData = await queryInvoices({ page: 1, pageSize: 20 });
+  const shopName = process.env.SHOP_NAME ?? 'Optical Shop';
+  const defaultCountryCode = process.env.DEFAULT_COUNTRY_CODE ?? '91';
+
   return (
-    <PlaceholderPage
-      title="Invoice History"
-      phase="Phase 5"
-      requirements="FR-HIST-01 to FR-HIST-03, FR-DISP-01 to FR-DISP-06"
-      description="Paginated immutable invoice history with PDF viewing, download, print, wa.me WhatsApp link, and SMTP email dispatch will be built in Phase 5."
+    <InvoicesHistoryClient
+      initialData={initialData}
+      shopName={shopName}
+      defaultCountryCode={defaultCountryCode}
     />
   );
 }
