@@ -1,12 +1,18 @@
-import { PlaceholderPage } from '@/components/ui/PlaceholderPage';
+import { redirect } from 'next/navigation';
+import { BillingTerminal } from '@/components/billing/BillingTerminal';
+import { getServerSession } from '@/lib/rbac';
+import { getActiveCatalog } from '@/services/billing.service';
 
-export default function BillingPage() {
-  return (
-    <PlaceholderPage
-      title="Non-GST POS Billing"
-      phase="Phase 4"
-      requirements="FR-BILL-01 to FR-BILL-07"
-      description="Keyboard and barcode-scanner-ready POS billing with instant catalog lookup, paise calculation, and transactional invoice finalisation will be built in Phase 4."
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function BillingPage() {
+  const session = await getServerSession();
+  if (!session) {
+    redirect('/login');
+  }
+
+  const catalog = await getActiveCatalog();
+  const defaultCountryCode = process.env.DEFAULT_COUNTRY_CODE ?? '91';
+
+  return <BillingTerminal initialCatalog={catalog} defaultCountryCode={defaultCountryCode} />;
 }
