@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Dummy values strictly for CI type-check, tests, and production build.
+      # Never place real secrets or spreadsheet IDs in this workflow.
+      APP_ENV: development
+      TZ: Asia/Kolkata
+      APP_TIMEZONE: Asia/Kolkata
+      SESSION_SECRET: ci-dummy-session-secret-at-least-thirty-two-bytes-0000
+      GOOGLE_SERVICE_ACCOUNT_EMAIL: ci-dummy@example.iam.gserviceaccount.com
+      GOOGLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY-----\nCI_DUMMY_KEY\n-----END PRIVATE KEY-----\n'
+      GOOGLE_SHEET_ID: ci-dummy-spreadsheet-id
+      BLOB_READ_WRITE_TOKEN: ci-dummy-blob-token
+      SHOP_NAME: CI Optical Shop
+      SHOP_ADDRESS: CI Address Line
+      SHOP_PHONE: '9876543210'
+      INVOICE_FOOTER_NOTE: CI test invoice footer
+      INVOICE_PAPER_SIZE: A4
+      DEFAULT_COUNTRY_CODE: '91'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit & route tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
