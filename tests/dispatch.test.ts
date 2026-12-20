@@ -172,6 +172,28 @@ describe('PDF generator & Vercel Blob helpers (FR-DISP-01, 02, NFR-PERF-03, NFR-
     expect(/\bgst(in)?\b|\bcgst\b|\bsgst\b|\bigst\b/i.test(codeOnly)).toBe(false);
     const contentStreams = extractPageContentStreams(a4Doc);
     expect(/\bgst(in)?\b|\bcgst\b|\bsgst\b|\bigst\b/i.test(contentStreams)).toBe(false);
+
+    // Verify rupee glyph U+20B9 survives font subsetting via embedded ToUnicode CMaps
+    let hasRupeeToUnicode = false;
+    let decodedRupeeSamples = 0;
+    for (const [, obj] of a4Doc.context.enumerateIndirectObjects()) {
+      if (obj instanceof PDFRawStream) {
+        try {
+          const text = zlib.inflateSync(Buffer.from(obj.contents)).toString('latin1');
+          const matches = text.match(/<20B9>/gi);
+          if (matches && matches.length > 0) {
+            hasRupeeToUnicode = true;
+            decodedRupeeSamples += matches.length;
+          }
+        } catch {
+          // Skip non-FlateDecode streams
+        }
+      }
+    }
+    console.log(
+      `PDF_SUBSET_RUPEE_CMAP=${hasRupeeToUnicode} CMAP_OCCURRENCES=${decodedRupeeSamples}`,
+    );
+    expect(hasRupeeToUnicode).toBe(true);
   });
 
   it('paginates long item lists across multiple pages cleanly', async () => {
