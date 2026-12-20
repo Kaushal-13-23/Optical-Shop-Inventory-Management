@@ -1,21 +1,22 @@
 # Software Requirements Specification: Optical Shop Inventory Management & Non-GST POS Billing System
 
-**Version 1.0.0** | Baseline Specification | Conforms to IEEE Std 830 and ISO/IEC/IEEE 29148 | Issued 20 December 2026
+**Version 1.1.0** | Baseline Specification (Hardened Release) | Conforms to IEEE Std 830 and ISO/IEC/IEEE 29148 | Issued 20 December 2026
 
 | Item | Detail |
 | --- | --- |
-| Document version | 1.0.0 |
-| Status | Baseline Specification |
+| Document version | 1.1.0 |
+| Status | Release Candidate (v1.0.0 scope verified) |
 | Target platform | Web application on Vercel serverless (Node.js 20+) |
 | Data persistence | Google Sheets API v4 via Service Account |
-| Document dispatch | Hosted PDF link, wa.me deep link (Option A), and email |
-| Stack | Next.js (App Router), TypeScript (strict), Tailwind CSS, Recharts, lucide-react |
+| Document dispatch | Hosted PDF link and wa.me deep link (Option A) |
+| Stack | Next.js 16 (App Router, `proxy.ts`), TypeScript (strict), Tailwind CSS, Recharts, lucide-react, pdf-lib |
 
 ## Revision history
 
 | Version | Date | Description |
 | --- | --- | --- |
 | 1.0.0 | 2026-12-20 | Baseline. Consolidates the product brief and adds identified gaps (see Section 10.3). |
+| 1.1.0 | 2026-12-20 | Post-implementation alignment: removed email dispatch (`FR-DISP-05`, `AC-08`, `/api/invoices/email`, SMTP vars; `Invoices.customer_email` column retained empty), adopted Next.js 16 `proxy.ts` for `FR-AUTH-03`, introduced injectable `PdfPublisher` (`pdf-lib` + Noto Sans OFL TTF + `@vercel/blob@3`), added `APP_ENV` setup guard and security headers (`CSP`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`). Requirement IDs remain stable. |
 
 ## 1. Introduction
 
@@ -482,6 +483,8 @@ This baseline preserves all items in the brief and makes these explicit changes 
 - Documented shop identity as configuration rather than a seventh worksheet (A-05).
 - Implemented "middleware" in FR-AUTH-03 as `proxy.ts` (Next.js 16 convention).
 - Removed email dispatch (`FR-DISP-05`, `AC-08`, `/api/invoices/email`, and SMTP environment variables) from v1.0.0 at the owner's request; `Invoices.customer_email` column remains in the schema (written empty) for worksheet compatibility.
+- Implemented PDF generation and Blob storage behind an injectable `PdfPublisher` interface (`src/lib/pdf-publisher.ts`) using `pdf-lib` + `@pdf-lib/fontkit` with bundled OFL Noto Sans TTF fonts (`₹` glyph) and `@vercel/blob@3`; test placeholder publisher is rejected with HTTP 503 when `APP_ENV=production`.
+- Added HTTP security headers (`CSP`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) in `next.config.ts` and `APP_ENV` / `--confirm-production` guards in `scripts/setup-sheets.ts`.
 
 ### 10.4 Open Issues for Stakeholder Confirmation
 
