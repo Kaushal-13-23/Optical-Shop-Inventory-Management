@@ -1,12 +1,26 @@
-import { PlaceholderPage } from '@/components/ui/PlaceholderPage';
+import { redirect } from 'next/navigation';
+import { DashboardClient } from '@/components/dashboard/DashboardClient';
+import { getServerSession } from '@/lib/rbac';
+import { getDashboardSnapshot, type DashboardSnapshot } from '@/services/dashboard.service';
 
-export default function DashboardPage() {
-  return (
-    <PlaceholderPage
-      title="Operational Dashboard"
-      phase="Phase 3"
-      requirements="FR-DASH-01 to FR-DASH-04"
-      description="Live lens and frame unit KPIs, daily IST revenue chart, stock-by-category chart, and inline low-stock restock table will be built in Phase 3."
-    />
-  );
+export const dynamic = 'force-dynamic';
+
+export default async function DashboardPage() {
+  const session = await getServerSession();
+  if (!session) {
+    redirect('/login');
+  }
+
+  let initialData: DashboardSnapshot | null = null;
+  let initialError: string | null = null;
+
+  try {
+    const result = await getDashboardSnapshot();
+    initialData = result.snapshot;
+  } catch (err) {
+    initialError =
+      err instanceof Error ? err.message : 'Unable to load dashboard data. Please try again.';
+  }
+
+  return <DashboardClient initialData={initialData} initialError={initialError} />;
 }

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { invalidateDashboardCache } from '@/lib/dashboard-cache';
 import { nowIstIso } from '@/lib/dates';
 import { badRequest, conflict, notFound } from '@/lib/errors';
 import { roundRupees } from '@/lib/money';
@@ -291,6 +292,7 @@ export async function createLensItem(
     ]);
   }
 
+  invalidateDashboardCache();
   return enrichLens(record);
 }
 
@@ -323,6 +325,7 @@ export async function updateLensItem(
   };
 
   await updateLensRow(target.rowNumber, updated);
+  invalidateDashboardCache();
   return enrichLens(updated);
 }
 
@@ -372,6 +375,7 @@ export async function updateLensStock(
     stock_qty: transition.nextQty,
     updated_at: timestamp,
   };
+  invalidateDashboardCache();
   return { item: enrichLens(updated), log, changed: true };
 }
 
@@ -439,6 +443,7 @@ export async function renameFrameTypeItem(
     type_name: newName,
   };
   await updateFrameTypeRow(target.rowNumber, updated);
+  invalidateDashboardCache();
 
   const frameCount = frameRows.filter((f) => f.data.type_id === cleanId).length;
   return { ...updated, frame_count: frameCount };
@@ -568,6 +573,7 @@ export async function createFrameItem(
     ]);
   }
 
+  invalidateDashboardCache();
   return enrichFrame(record, new Map([[frameType.type_id, frameType.type_name]]));
 }
 
@@ -610,6 +616,7 @@ export async function updateFrameItem(
   };
 
   await updateFrameRow(target.rowNumber, updated);
+  invalidateDashboardCache();
   return enrichFrame(updated, typeNameById);
 }
 
@@ -662,5 +669,6 @@ export async function updateFrameStock(
     stock_qty: transition.nextQty,
     updated_at: timestamp,
   };
+  invalidateDashboardCache();
   return { item: enrichFrame(updated, typeNameById), log, changed: true };
 }
