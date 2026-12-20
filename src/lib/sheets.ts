@@ -782,3 +782,55 @@ export async function batchUpdateStockCells(
   });
   await batchUpdateRanges(data);
 }
+
+// ---------------------------------------------------------------------------
+// Setup / migration helpers (used only by scripts/setup-sheets.ts, DEP-02)
+// ---------------------------------------------------------------------------
+
+/** Returns the count of non-empty data rows (row 2+) for each requested existing sheet. */
+export async function countDataRowsBySheet(
+  sheetTitles: ReadonlyArray<string>,
+): Promise<Record<string, number>> {
+  if (sheetTitles.length === 0) {
+    return {};
+  }
+  const ranges = sheetTitles.map((title) => {
+    const knownHeaders = SHEET_HEADERS[title as SheetName];
+    const lastCol = knownHeaders ? colLetter(knownHeaders.length - 1) : 'Z';
+    return `${title}!A2:${lastCol}`;
+  });
+  const values = await batchGetValues(ranges);
+  const counts: Record<string, number> = {};
+  for (let i = 0; i < sheetTitles.length; i++) {
+    const title = sheetTitles[i];
+    if (!title) continue;
+    const rows = values[i] ?? [];
+    counts[title] = rows.filter((row) =>
+      row.some((cell) => cell !== undefined && cell !== null && String(cell).trim().length > 0),
+    ).length;
+  }
+  return counts;
+}
+
+/** Checks whether an arbitrary worksheet title (e.g. default "Sheet1") has any non-empty cell. */
+export async function isSheetCompletelyEmpty(sheetTitle: string): Promise<boolean> {
+  const [rows] = await batchGetValues([`${sheetTitle}!A1:Z1000`]);
+  if (!rows || rows.length === 0) {
+    return true;
+  }
+  return !rows.some((row) =>
+    row.some((cell) => cell !== undefined && cell !== null && String(cell).trim().length > 0),
+  );
+}
+
+/** Writes exact Row 1 headers across all 6 worksheets in a single batchUpdate. */
+export async function writeAllSheetHeaders(sheetNames: ReadonlyArray<SheetName>): Promise<void> {
+  const data = sheetNames.map((title) => ({
+    range: `${title}!A1`,
+    values: [[...SHEET_HEADERS[title]]],
+  }));
+  await batchUpdateRanges(data);
+}
+
+/** Name of Google Sheets' default blank starter tab handled safely during setup. */
+export const DEFAULT_EMPTY_SHEET_TITLE = 'Sheet1';

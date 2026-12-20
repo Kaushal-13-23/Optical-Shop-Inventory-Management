@@ -62,7 +62,13 @@ Apply the schema, enum validations, plain-text phone column formatting, header p
 npm run setup:sheets
 ```
 
-The script is idempotent and will not overwrite existing users or lens rows.
+The script automatically loads `.env.local` if present, safely renames or deletes an empty default `Sheet1` tab (leaving it untouched if it contains data), and refuses to run if any of the six target worksheets already contains data rows unless you pass `--force`:
+
+```bash
+npm run setup:sheets -- --force
+```
+
+With `--force`, the script remains idempotent: existing data is preserved, headers/validations/protections are re-verified without duplication, and seed rows are only inserted when `Users` or `Lens_Catalog` is empty.
 
 ## 5. Local Development
 
