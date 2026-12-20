@@ -59,3 +59,132 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
+// ---------------------------------------------------------------------------
+// Phase 2: Lens & Frame Inventory Schemas (FR-LENS, FR-FRAME, DR-01 to 03)
+// ---------------------------------------------------------------------------
+
+export const SKU_PATTERN = /^[A-Z0-9][A-Z0-9_-]{1,39}$/;
+
+export const skuSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .pipe(
+    z
+      .string()
+      .regex(
+        SKU_PATTERN,
+        'SKU must be 2 to 40 characters (letters, digits, hyphen, or underscore)',
+      ),
+  );
+
+const nonNegativePriceSchema = z
+  .number()
+  .finite('Price must be a valid number')
+  .min(0, 'Price cannot be negative')
+  .max(10_000_000, 'Price exceeds maximum allowed value');
+
+const nonNegativeIntSchema = z
+  .number()
+  .int('Must be a whole number')
+  .min(0, 'Value cannot be negative')
+  .max(1_000_000, 'Value exceeds maximum allowed value');
+
+export const createLensSchema = z.object({
+  sku_code: skuSchema,
+  variety: z.string().trim().min(1, 'Variety is required').max(80),
+  spec_index: z.string().trim().max(40).default(''),
+  unit_price: nonNegativePriceSchema,
+  stock_qty: nonNegativeIntSchema.default(0),
+  min_alert: nonNegativeIntSchema.default(0),
+});
+
+export const updateLensSchema = z
+  .object({
+    variety: z.string().trim().min(1, 'Variety is required').max(80).optional(),
+    spec_index: z.string().trim().max(40).optional(),
+    unit_price: nonNegativePriceSchema.optional(),
+    min_alert: nonNegativeIntSchema.optional(),
+    status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+  })
+  .refine(
+    (d) =>
+      d.variety !== undefined ||
+      d.spec_index !== undefined ||
+      d.unit_price !== undefined ||
+      d.min_alert !== undefined ||
+      d.status !== undefined,
+    { message: 'Provide at least one field to update' },
+  );
+
+export const createFrameTypeSchema = z.object({
+  type_name: z.string().trim().min(1, 'Frame type name is required').max(80),
+});
+
+export const updateFrameTypeSchema = z.object({
+  type_name: z.string().trim().min(1, 'Frame type name is required').max(80),
+});
+
+export const createFrameSchema = z.object({
+  sku_code: skuSchema,
+  type_id: z.string().trim().min(1, 'Frame type is required'),
+  model_name: z.string().trim().min(1, 'Model name is required').max(120),
+  color_size: z.string().trim().max(80).default(''),
+  unit_price: nonNegativePriceSchema,
+  stock_qty: nonNegativeIntSchema.default(0),
+  min_alert: nonNegativeIntSchema.default(0),
+});
+
+export const updateFrameSchema = z
+  .object({
+    type_id: z.string().trim().min(1, 'Frame type is required').optional(),
+    model_name: z.string().trim().min(1, 'Model name is required').max(120).optional(),
+    color_size: z.string().trim().max(80).optional(),
+    unit_price: nonNegativePriceSchema.optional(),
+    min_alert: nonNegativeIntSchema.optional(),
+    status: z.enum(['ACTIVE', 'ARCHIVED']).optional(),
+  })
+  .refine(
+    (d) =>
+      d.type_id !== undefined ||
+      d.model_name !== undefined ||
+      d.color_size !== undefined ||
+      d.unit_price !== undefined ||
+      d.min_alert !== undefined ||
+      d.status !== undefined,
+    { message: 'Provide at least one field to update' },
+  );
+
+export const stockUpdateSchema = z
+  .object({
+    mode: z.enum(['RESTOCK', 'ADJUSTMENT']),
+    qty: z
+      .number()
+      .int('Quantity must be a whole number')
+      .max(1_000_000, 'Quantity exceeds maximum allowed value'),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'RESTOCK' && data.qty <= 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['qty'],
+        message: 'Restock quantity must be a positive whole number',
+      });
+    }
+    if (data.mode === 'ADJUSTMENT' && data.qty < 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['qty'],
+        message: 'Adjusted stock count cannot be negative',
+      });
+    }
+  });
+
+export type CreateLensInput = z.infer<typeof createLensSchema>;
+export type UpdateLensInput = z.infer<typeof updateLensSchema>;
+export type CreateFrameTypeInput = z.infer<typeof createFrameTypeSchema>;
+export type UpdateFrameTypeInput = z.infer<typeof updateFrameTypeSchema>;
+export type CreateFrameInput = z.infer<typeof createFrameSchema>;
+export type UpdateFrameInput = z.infer<typeof updateFrameSchema>;
+export type StockUpdateInput = z.infer<typeof stockUpdateSchema>;
