@@ -188,3 +188,49 @@ export type UpdateFrameTypeInput = z.infer<typeof updateFrameTypeSchema>;
 export type CreateFrameInput = z.infer<typeof createFrameSchema>;
 export type UpdateFrameInput = z.infer<typeof updateFrameSchema>;
 export type StockUpdateInput = z.infer<typeof stockUpdateSchema>;
+
+// ---------------------------------------------------------------------------
+// Phase 4: Non-GST Billing Schemas (FR-BILL-01 to 06, NFR-SEC-03)
+// ---------------------------------------------------------------------------
+
+export const invoiceLineRequestSchema = z.object({
+  sku_code: skuSchema,
+  qty: z
+    .number()
+    .int('Quantity must be a whole number')
+    .min(1, 'Quantity must be at least 1')
+    .max(10_000, 'Quantity exceeds maximum allowed value'),
+  /** Optional snapshot sent by client strictly for FR-BILL-06 price-change confirmation. */
+  expected_unit_price: z.number().finite().min(0).optional(),
+});
+
+export const createInvoiceSchema = z.object({
+  customer_name: z
+    .string()
+    .trim()
+    .min(1, 'Customer name is required')
+    .max(120, 'Customer name is too long'),
+  customer_phone: z.string().trim().min(1, 'Customer mobile number is required').max(30),
+  customer_email: z
+    .string()
+    .trim()
+    .max(120)
+    .refine(
+      (v) => v === '' || z.string().email().safeParse(v).success,
+      'Enter a valid email address',
+    )
+    .default(''),
+  items: z
+    .array(invoiceLineRequestSchema)
+    .min(1, 'Add at least one item to generate a bill')
+    .max(100, 'Too many line items in a single invoice'),
+  discount: z
+    .number()
+    .finite('Discount must be a valid number')
+    .min(0, 'Discount cannot be negative')
+    .max(10_000_000, 'Discount exceeds maximum allowed value')
+    .default(0),
+});
+
+export type InvoiceLineRequest = z.infer<typeof invoiceLineRequestSchema>;
+export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>;
