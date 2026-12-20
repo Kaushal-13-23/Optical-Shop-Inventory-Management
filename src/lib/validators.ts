@@ -211,15 +211,6 @@ export const createInvoiceSchema = z.object({
     .min(1, 'Customer name is required')
     .max(120, 'Customer name is too long'),
   customer_phone: z.string().trim().min(1, 'Customer mobile number is required').max(30),
-  customer_email: z
-    .string()
-    .trim()
-    .max(120)
-    .refine(
-      (v) => v === '' || z.string().email().safeParse(v).success,
-      'Enter a valid email address',
-    )
-    .default(''),
   items: z
     .array(invoiceLineRequestSchema)
     .min(1, 'Add at least one item to generate a bill')

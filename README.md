@@ -1,8 +1,8 @@
 # Optical Shop Inventory Management & Non-GST POS Billing System
 
-Baseline web application built against [docs/SRS.md](docs/SRS.md) (v1.0.0) using Next.js (App Router), TypeScript (`strict: true`), Tailwind CSS, Recharts, `lucide-react`, Zod, `bcryptjs`, `jose`, `googleapis` (Sheets API v4 via Service Account), `@vercel/blob`, `pdf-lib` + `@pdf-lib/fontkit`, and `nodemailer` (SMTP).
+Baseline web application built against [docs/SRS.md](docs/SRS.md) (v1.0.0) using Next.js (App Router), TypeScript (`strict: true`), Tailwind CSS, Recharts, `lucide-react`, Zod, `bcryptjs`, `jose`, `googleapis` (Sheets API v4 via Service Account), `@vercel/blob` (v3), and `pdf-lib` + `@pdf-lib/fontkit` with bundled OFL Noto Sans TTF fonts (`assets/fonts/`, includes rupee glyph `₹`).
 
-Target deployment: Vercel serverless (Node.js 20+). No GST/tax fields, no returns/refunds, no invoice editing or voiding, and no automated WhatsApp Business API sending in v1.0.0.
+Target deployment: Vercel serverless (Node.js 20+). No GST/tax fields, no returns/refunds, no invoice editing or voiding, no email dispatch (removed from v1.0.0 at owner request), and no automated WhatsApp Business API sending.
 
 ## Prerequisites
 
@@ -10,7 +10,6 @@ Target deployment: Vercel serverless (Node.js 20+). No GST/tax fields, no return
 - A Google Cloud project with the **Google Sheets API** enabled
 - Two separate Google Spreadsheets: one for **Development/Preview** and one for **Production** (DEP-01)
 - A Vercel account with separate Blob stores for Preview and Production (DEP-01)
-- SMTP credentials (for example an app password or transactional SMTP relay)
 
 ## 1. Google Cloud Service Account Setup
 
@@ -42,8 +41,6 @@ Copy `.env.example` to `.env.local` for local development and fill in your real 
 | `GOOGLE_PRIVATE_KEY`                                             | Service Account private key with escaped `\n` newlines.                                                                                   |
 | `GOOGLE_SHEET_ID`                                                | Spreadsheet ID (distinct per environment).                                                                                                |
 | `BLOB_READ_WRITE_TOKEN`                                          | Vercel Blob read/write token (distinct per environment).                                                                                  |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`               | Outbound SMTP transport for Nodemailer (FR-DISP-05).                                                                                      |
-| `EMAIL_FROM`                                                     | Verified sender email address.                                                                                                            |
 | `SHOP_NAME`, `SHOP_ADDRESS`, `SHOP_PHONE`, `INVOICE_FOOTER_NOTE` | Shop branding printed on PDFs and WhatsApp messages (A-05).                                                                               |
 | `INVOICE_PAPER_SIZE`                                             | `A4` (default) or `A5` invoice layout.                                                                                                    |
 | `DEFAULT_COUNTRY_CODE`                                           | Defaults to `91` for 10-digit Indian mobile numbers (A-02).                                                                               |

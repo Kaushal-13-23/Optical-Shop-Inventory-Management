@@ -90,11 +90,6 @@ const ENV_VARS: readonly EnvVarSpec[] = [
   { name: 'SHOP_PHONE', requiredFromPhase: 5, group: 'phase-5-shop' },
   { name: 'INVOICE_FOOTER_NOTE', requiredFromPhase: 5, group: 'phase-5-shop' },
   { name: 'BLOB_READ_WRITE_TOKEN', requiredFromPhase: 5, group: 'phase-5-blob' },
-  { name: 'SMTP_HOST', requiredFromPhase: 5, group: 'phase-5-email' },
-  { name: 'SMTP_PORT', requiredFromPhase: 5, group: 'phase-5-email' },
-  { name: 'SMTP_USER', requiredFromPhase: 5, group: 'phase-5-email' },
-  { name: 'SMTP_PASS', requiredFromPhase: 5, group: 'phase-5-email' },
-  { name: 'EMAIL_FROM', requiredFromPhase: 5, group: 'phase-5-email' },
 ];
 
 function parsePhaseArg(): number {
@@ -233,7 +228,7 @@ function main(): void {
     phase >= 5
       ? runCheck('getServerEnv()', getServerEnv)
       : (() => {
-          console.log('  [DEFERRED] getServerEnv() (requires Phase 5 Blob/SMTP/shop values)');
+          console.log('  [DEFERRED] getServerEnv() (requires Phase 5 Blob/shop values)');
           return true;
         })();
 
