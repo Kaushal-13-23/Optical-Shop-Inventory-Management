@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Download, Mail, MessageSquare, Minus, Plus, Printer, Trash2 } from 'lucide-react';
+import { Minus, Plus, Trash2 } from 'lucide-react';
+import { InvoiceDispatchActions } from '@/components/invoices/InvoiceDispatchActions';
 import { formatIstDisplay } from '@/lib/dates';
 import { computeInvoiceTotals, formatInr, formatInrNumber } from '@/lib/money';
 import { normalizePhone, normalizeSku } from '@/lib/sanitize';
@@ -14,6 +15,7 @@ import type {
 interface BillingTerminalProps {
   initialCatalog: CatalogItem[];
   defaultCountryCode: string;
+  shopName: string;
 }
 
 interface CartLine {
@@ -25,7 +27,11 @@ interface CartLine {
   qty: number;
 }
 
-export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingTerminalProps) {
+export function BillingTerminal({
+  initialCatalog,
+  defaultCountryCode,
+  shopName,
+}: BillingTerminalProps) {
   const skuInputRef = useRef<HTMLInputElement>(null);
 
   const [catalog, setCatalog] = useState<CatalogItem[]>(initialCatalog);
@@ -35,7 +41,6 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
   const [discountInput, setDiscountInput] = useState('0');
 
   const [skuQuery, setSkuQuery] = useState('');
@@ -193,10 +198,6 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
       setFormError(phoneCheck.error ?? 'Enter a valid mobile number.');
       return false;
     }
-    if (customerEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) {
-      setFormError('Enter a valid email address or leave it blank.');
-      return false;
-    }
     if (lines.length === 0) {
       setFormError('Add at least one item before generating a bill.');
       return false;
@@ -236,7 +237,6 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
         body: JSON.stringify({
           customer_name: customerName.trim(),
           customer_phone: customerPhone.trim(),
-          customer_email: customerEmail.trim(),
           discount: totals.discount,
           items: lines.map((l) => ({
             sku_code: l.sku_code,
@@ -299,7 +299,6 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
   function handleNewBill() {
     setCustomerName('');
     setCustomerPhone('');
-    setCustomerEmail('');
     setDiscountInput('0');
     setSkuQuery('');
     setSkuError(null);
@@ -379,42 +378,17 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
 
           <div className="mt-5 border-t border-border-erp pt-4">
             <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-ink/60">
-              Invoice Dispatch (Available after Phase 5)
+              Invoice Dispatch
             </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center gap-1.5 border border-border-erp bg-canvas px-3 py-1.5 text-xs text-ink/45"
-              >
-                <Printer className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>Print Bill (Available after Phase 5)</span>
-              </button>
-              <button
-                type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center gap-1.5 border border-border-erp bg-canvas px-3 py-1.5 text-xs text-ink/45"
-              >
-                <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>Download PDF (Available after Phase 5)</span>
-              </button>
-              <button
-                type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center gap-1.5 border border-border-erp bg-canvas px-3 py-1.5 text-xs text-ink/45"
-              >
-                <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>Send via WhatsApp (Available after Phase 5)</span>
-              </button>
-              <button
-                type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center gap-1.5 border border-border-erp bg-canvas px-3 py-1.5 text-xs text-ink/45"
-              >
-                <Mail className="h-3.5 w-3.5" strokeWidth={1.5} />
-                <span>Send via Email (Available after Phase 5)</span>
-              </button>
-            </div>
+            <InvoiceDispatchActions
+              invoiceNo={completed.invoice.invoice_no}
+              customerName={completed.invoice.customer_name}
+              customerPhone={completed.invoice.customer_phone}
+              grandTotal={completed.invoice.grand_total}
+              pdfUrl={completed.invoice.pdf_url}
+              shopName={shopName}
+              defaultCountryCode={defaultCountryCode}
+            />
           </div>
 
           <div className="mt-5">
@@ -442,7 +416,7 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
       </div>
 
       {/* Customer Details */}
-      <section className="grid grid-cols-1 gap-3 border border-border-erp bg-surface p-4 md:grid-cols-3">
+      <section className="grid grid-cols-1 gap-3 border border-border-erp bg-surface p-4 md:grid-cols-2">
         <div>
           <label htmlFor="cust_name" className="mb-1 block text-xs font-medium text-ink">
             Customer Name *
@@ -469,19 +443,6 @@ export function BillingTerminal({ initialCatalog, defaultCountryCode }: BillingT
             onChange={(e) => setCustomerPhone(e.target.value)}
             placeholder="10-digit mobile"
             className="w-full border border-border-erp bg-surface px-3 py-1.5 font-mono text-sm tabular-nums text-ink focus:border-accent focus:outline-none"
-          />
-        </div>
-        <div>
-          <label htmlFor="cust_email" className="mb-1 block text-xs font-medium text-ink">
-            Email (optional)
-          </label>
-          <input
-            id="cust_email"
-            type="email"
-            value={customerEmail}
-            onChange={(e) => setCustomerEmail(e.target.value)}
-            placeholder="customer@example.com"
-            className="w-full border border-border-erp bg-surface px-3 py-1.5 text-sm text-ink focus:border-accent focus:outline-none"
           />
         </div>
       </section>

@@ -13,6 +13,13 @@ export default async function BillingPage() {
 
   const catalog = await getActiveCatalog();
   const defaultCountryCode = process.env.DEFAULT_COUNTRY_CODE ?? '91';
+  const shopName = process.env.SHOP_NAME ?? 'Optical Shop';
 
-  return <BillingTerminal initialCatalog={catalog} defaultCountryCode={defaultCountryCode} />;
+  return (
+    <BillingTerminal
+      initialCatalog={catalog}
+      defaultCountryCode={defaultCountryCode}
+      shopName={shopName}
+    />
+  );
 }

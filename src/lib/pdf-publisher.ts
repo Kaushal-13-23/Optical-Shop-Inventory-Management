@@ -1,5 +1,7 @@
+import { deleteInvoicePdf, uploadInvoicePdf } from '@/lib/blob';
 import { getAppEnv } from '@/lib/env';
 import { serviceUnavailable } from '@/lib/errors';
+import { generateInvoicePdf } from '@/lib/pdf';
 import type { InvoiceLineItem } from '@/types/domain';
 
 export interface PublishableInvoiceData {
@@ -7,7 +9,6 @@ export interface PublishableInvoiceData {
   date_time: string;
   customer_name: string;
   customer_phone: string;
-  customer_email: string;
   items: InvoiceLineItem[];
   subtotal: number;
   discount: number;
@@ -17,7 +18,6 @@ export interface PublishableInvoiceData {
 
 /**
  * Injectable PDF generation & storage contract for SRS Section 7.
- * Phase 5 swaps in the real pdf-lib + Vercel Blob implementation.
  */
 export interface PdfPublisher {
   readonly isPlaceholder?: boolean;
@@ -27,31 +27,40 @@ export interface PdfPublisher {
 }
 
 /**
- * DEVELOPMENT-ONLY placeholder publisher (Phase 4).
- * Refused whenever APP_ENV=production so fake URLs can never reach customers.
+ * Real production publisher: pdf-lib (Noto Sans rupee glyph) + Vercel Blob (FR-DISP-01, 02).
+ */
+export const blobPdfPublisher: PdfPublisher = {
+  generate: (invoice) => generateInvoicePdf(invoice),
+  upload: (bytes, invoiceNo) => uploadInvoicePdf(bytes, invoiceNo),
+  delete: (pdfUrl) => deleteInvoicePdf(pdfUrl),
+};
+
+/**
+ * Test-only placeholder publisher (kept strictly for unit/dev tests).
+ * Refused whenever APP_ENV=production.
  */
 export const devPlaceholderPdfPublisher: PdfPublisher = {
   isPlaceholder: true,
   async generate(invoice: PublishableInvoiceData): Promise<Uint8Array> {
+    if (getAppEnv() === 'production') {
+      throw serviceUnavailable('Placeholder PDF publisher is forbidden in production.');
+    }
     return new TextEncoder().encode(`DEV_PLACEHOLDER_INVOICE:${invoice.invoice_no}`);
   },
   async upload(_bytes: Uint8Array, invoiceNo: string): Promise<string> {
+    if (getAppEnv() === 'production') {
+      throw serviceUnavailable('Placeholder PDF publisher is forbidden in production.');
+    }
     return `https://example.invalid/dev-invoices/${encodeURIComponent(invoiceNo)}.pdf`;
   },
   async delete(): Promise<void> {
-    // No-op in development placeholder.
+    // No-op for test placeholder.
   },
 };
 
 /**
- * Returns the active PdfPublisher.
- * In production, refuses the Phase 4 placeholder with HTTP 503.
+ * Returns the real PdfPublisher for runtime billing transactions (Phase 5).
  */
 export function getDefaultPdfPublisher(): PdfPublisher {
-  if (getAppEnv() === 'production') {
-    throw serviceUnavailable(
-      'Invoice PDF publisher is not configured for production. Complete Phase 5 before billing in production.',
-    );
-  }
-  return devPlaceholderPdfPublisher;
+  return blobPdfPublisher;
 }

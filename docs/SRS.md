@@ -481,6 +481,7 @@ This baseline preserves all items in the brief and makes these explicit changes 
 - Added rupee glyph font requirement for the PDF, login throttling, CSRF origin check and session lifetime.
 - Documented shop identity as configuration rather than a seventh worksheet (A-05).
 - Implemented "middleware" in FR-AUTH-03 as `proxy.ts` (Next.js 16 convention).
+- Removed email dispatch (`FR-DISP-05`, `AC-08`, `/api/invoices/email`, and SMTP environment variables) from v1.0.0 at the owner's request; `Invoices.customer_email` column remains in the schema (written empty) for worksheet compatibility.
 
 ### 10.4 Open Issues for Stakeholder Confirmation
 
