@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens from SRS Section 5.1 (light mode only, no gradients/glassmorphism).
+ */
+@theme inline {
+  --color-canvas: #f8f9fa;
+  --color-surface: #ffffff;
+  --color-border-erp: #e2e8f0;
+  --color-ink: #0f172a;
+  --color-accent: #0f766e;
+  --color-status-in: #15803d;
+  --color-status-low: #b45309;
+  --color-status-out: #b91c1c;
+
+  --font-sans: var(--font-inter), 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), 'JetBrains Mono', ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: #f8f9fa;
+  color: #0f172a;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
