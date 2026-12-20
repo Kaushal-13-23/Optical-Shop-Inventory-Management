@@ -107,7 +107,12 @@ import { GET as lookupGet } from '@/app/api/catalog/lookup/route';
 import { POST as invoicesPost } from '@/app/api/invoices/route';
 import { SESSION_COOKIE_NAME, invalidateActiveUserCache, signSessionToken } from '@/lib/auth';
 import { invalidateDashboardCache } from '@/lib/dashboard-cache';
-import { getDefaultPdfPublisher, type PdfPublisher } from '@/lib/pdf-publisher';
+import {
+  blobPdfPublisher,
+  devPlaceholderPdfPublisher,
+  getDefaultPdfPublisher,
+  type PdfPublisher,
+} from '@/lib/pdf-publisher';
 import { finalizeInvoice } from '@/services/billing.service';
 import { getDashboardSnapshot } from '@/services/dashboard.service';
 
@@ -234,7 +239,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
       {
         customer_name: 'Meera Shah',
         customer_phone: '9876543210',
-        customer_email: 'meera@example.com',
         discount: 500,
         items: [
           { sku_code: 'LNS-ARC-001', qty: 1 },
@@ -282,7 +286,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
         {
           customer_name: 'A',
           customer_phone: '9876543210',
-          customer_email: '',
           discount: 0,
           items: [{ sku_code: 'LNS-ARC-001', qty: 9 }],
         },
@@ -298,7 +301,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
         {
           customer_name: 'A',
           customer_phone: '9876543210',
-          customer_email: '',
           discount: 0,
           items: [{ sku_code: 'LNS-ARC-001', qty: 2 }],
         },
@@ -324,7 +326,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
         {
           customer_name: 'Rollback Test',
           customer_phone: '9876543210',
-          customer_email: '',
           discount: 0,
           items: [{ sku_code: 'LNS-ARC-001', qty: 2 }],
         },
@@ -347,7 +348,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
         {
           customer_name: 'Tamper',
           customer_phone: '9876543210',
-          customer_email: '',
           discount: 0,
           items: [{ sku_code: 'LNS-ARC-001', qty: 1, expected_unit_price: 1 }],
         },
@@ -415,7 +415,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
       {
         customer_name: 'Retry User',
         customer_phone: '9876543210',
-        customer_email: '',
         discount: 0,
         items: [{ sku_code: 'LNS-ARC-001', qty: 1 }],
       },
@@ -440,7 +439,6 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
       {
         customer_name: 'Private Person',
         customer_phone: '9876501234',
-        customer_email: 'private@example.com',
         discount: 0,
         items: [{ sku_code: 'LNS-ARC-001', qty: 1 }],
       },
@@ -502,18 +500,22 @@ describe('Billing Section 7 transaction (FR-BILL, AC-03, AC-06, AC-07, AC-09)', 
     expect(discRes.status).toBe(400);
   });
 
-  it('refuses placeholder PdfPublisher when APP_ENV=production with 503', async () => {
-    process.env.APP_ENV = 'production';
-    expect(() => getDefaultPdfPublisher()).toThrow(/production/i);
+  it('wires real blobPdfPublisher as default and refuses placeholder in production', async () => {
+    expect(getDefaultPdfPublisher()).toBe(blobPdfPublisher);
 
-    const res = await invoicesPost(
-      makeRequest('/api/invoices', {
-        customer_name: 'Prod Test',
-        customer_phone: '9876543210',
-        items: [{ sku_code: 'LNS-ARC-001', qty: 1 }],
-      }),
-    );
-    expect(res.status).toBe(503);
+    process.env.APP_ENV = 'production';
+    await expect(
+      finalizeInvoice(
+        {
+          customer_name: 'Prod Test',
+          customer_phone: '9876543210',
+          discount: 0,
+          items: [{ sku_code: 'LNS-ARC-001', qty: 1 }],
+        },
+        'staff',
+        { publisher: devPlaceholderPdfPublisher },
+      ),
+    ).rejects.toMatchObject({ status: 503 });
     expect(mockInvoices).toHaveLength(0);
   });
 });

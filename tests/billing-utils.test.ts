@@ -67,7 +67,6 @@ describe('billing pure utilities (FR-BILL, DR-04, DR-05, NFR-REL-02, NFR-SEC-03)
       createInvoiceSchema.safeParse({
         customer_name: 'Asha Rao',
         customer_phone: '9876543210',
-        customer_email: '',
         items: [{ sku_code: 'lns-arc-001', qty: 1 }],
         discount: 0,
       }).success,
@@ -91,9 +90,8 @@ describe('billing pure utilities (FR-BILL, DR-04, DR-05, NFR-REL-02, NFR-SEC-03)
 
     expect(
       createInvoiceSchema.safeParse({
-        customer_name: 'Asha Rao',
+        customer_name: '',
         customer_phone: '9876543210',
-        customer_email: 'not-an-email',
         items: [{ sku_code: 'LNS-ARC-001', qty: 1 }],
       }).success,
     ).toBe(false);
