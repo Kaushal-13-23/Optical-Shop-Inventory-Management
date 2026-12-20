@@ -66,6 +66,12 @@ export function upstreamError(message = 'An external service failed. Please try 
   return new AppError(502, 'UPSTREAM_ERROR', message);
 }
 
+export function serviceUnavailable(
+  message = 'Service temporarily unavailable. Please try again later.',
+): AppError {
+  return new AppError(503, 'UPSTREAM_ERROR', message);
+}
+
 /**
  * Converts any thrown error into a consistent JSON response without leaking secrets (NFR-SEC-05).
  */
