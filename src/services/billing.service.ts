@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { invalidateDashboardCache } from '@/lib/dashboard-cache';
 import { nowIstIso, toIstDateKey, toIstYearMonthCompact } from '@/lib/dates';
-import { badRequest, conflict, upstreamError } from '@/lib/errors';
+import { getAppEnv } from '@/lib/env';
+import { badRequest, conflict, serviceUnavailable, upstreamError } from '@/lib/errors';
 import { computeInvoiceTotals, fromPaise, toPaise } from '@/lib/money';
 import { getDefaultPdfPublisher, type PdfPublisher } from '@/lib/pdf-publisher';
 import { normalizePhone, normalizeSku } from '@/lib/sanitize';
@@ -289,6 +290,9 @@ export async function finalizeInvoice(
 ): Promise<FinalizeInvoiceResult> {
   // Refuse placeholder publisher in production BEFORE reading/writing Sheets.
   const publisher = options?.publisher ?? getDefaultPdfPublisher();
+  if (publisher.isPlaceholder && getAppEnv() === 'production') {
+    throw serviceUnavailable('Placeholder PDF publisher is forbidden in production.');
+  }
   const now = options?.now ?? new Date();
   const defaultCountryCode =
     options?.defaultCountryCode ?? process.env.DEFAULT_COUNTRY_CODE ?? '91';
@@ -382,7 +386,6 @@ export async function finalizeInvoice(
       date_time: dateTime,
       customer_name: input.customer_name.trim(),
       customer_phone: phoneResult.stored,
-      customer_email: input.customer_email.trim(),
       items: invoiceItems,
       subtotal: totals.subtotal,
       discount: totals.discount,
@@ -504,7 +507,6 @@ export async function finalizeInvoice(
           date_time: dateTime,
           customer_name: input.customer_name.trim(),
           customer_phone: phoneResult.stored,
-          customer_email: input.customer_email.trim(),
           items: invoiceItems,
           subtotal: totals.subtotal,
           discount: totals.discount,
@@ -522,7 +524,8 @@ export async function finalizeInvoice(
         date_time: dateTime,
         customer_name: input.customer_name.trim(),
         customer_phone: phoneResult.stored,
-        customer_email: input.customer_email.trim(),
+        // Retained as empty string to preserve SRS Section 3.5 worksheet schema.
+        customer_email: '',
         items_json: JSON.stringify(invoiceItems),
         subtotal: totals.subtotal,
         discount: totals.discount,
