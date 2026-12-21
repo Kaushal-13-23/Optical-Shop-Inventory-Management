@@ -1,32 +1,30 @@
 /**
  * Phase-aware environment validation script.
- * Loads .env.local (if present), validates required variables for the chosen phase
- * against src/lib/env.ts and seed credential rules, and reports later-phase variables
- * as DEFERRED without causing a non-zero exit.
- *
- * NEVER prints any environment variable value, secret, or private key.
+ * Loads `--env-file <path>` (if passed) or `.env.local`, validates required variables
+ * for the chosen phase against src/lib/env.ts, and never prints any value or secret.
  *
  * Usage:
  *   npm run check:env
  *   npm run check:env -- --phase 5
+ *   npm run check:env -- --phase production --env-file .env.production
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
 import {
+  FORBIDDEN_VERCEL_RUNTIME_VARS,
+  SERVER_ENV_MANIFEST,
   getAppEnv,
   getServerEnv,
   getSessionSecret,
   getSheetsEnv,
   getShopConfig,
 } from '../src/lib/env';
+import { loadScriptEnv } from '../src/lib/script-env';
 
 type RawState = 'FILLED' | 'PLACEHOLDER' | 'EMPTY';
 
 interface EnvVarSpec {
   name: string;
   requiredFromPhase: number;
-  /** Optional last phase in which this variable is required (e.g. seed vars in Phase 0). */
   requiredUntilPhase?: number;
   group: string;
   validator?: (value: string) => string | null;
@@ -92,49 +90,21 @@ const ENV_VARS: readonly EnvVarSpec[] = [
   { name: 'BLOB_READ_WRITE_TOKEN', requiredFromPhase: 5, group: 'phase-5-blob' },
 ];
 
-function parsePhaseArg(): number {
+function parsePhaseArg(): number | 'production' {
   const idx = process.argv.indexOf('--phase');
   if (idx === -1) {
     return 0;
   }
   const raw = process.argv[idx + 1];
+  if (raw === 'production') {
+    return 'production';
+  }
   const parsed = raw !== undefined ? Number.parseInt(raw, 10) : Number.NaN;
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > 6) {
-    console.error('Invalid --phase value. Expected an integer from 0 to 6.');
+    console.error('Invalid --phase value. Expected 0..6 or "production".');
     process.exit(1);
   }
   return parsed;
-}
-
-function loadEnvLocalIfPresent(): boolean {
-  const envPath = path.resolve(process.cwd(), '.env.local');
-  if (!fs.existsSync(envPath)) {
-    return false;
-  }
-  const content = fs.readFileSync(envPath, 'utf8');
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
-      continue;
-    }
-    const eqIdx = line.indexOf('=');
-    if (eqIdx === -1) {
-      continue;
-    }
-    const key = line.slice(0, eqIdx).trim();
-    if (!key || key in process.env) {
-      continue;
-    }
-    let value = line.slice(eqIdx + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    process.env[key] = value;
-  }
-  return true;
 }
 
 function classify(name: string): RawState {
@@ -142,20 +112,10 @@ function classify(name: string): RawState {
   if (value === undefined || value.trim().length === 0) {
     return 'EMPTY';
   }
-  if (value.includes('PASTE_') || value.includes('CHANGE_ME')) {
+  if (value.includes('PASTE_') || value.includes('CHANGE_ME') || value.includes('replace-with-')) {
     return 'PLACEHOLDER';
   }
   return 'FILLED';
-}
-
-function isRequiredForPhase(spec: EnvVarSpec, phase: number): boolean {
-  if (spec.requiredFromPhase > phase) {
-    return false;
-  }
-  if (spec.requiredUntilPhase !== undefined && phase > spec.requiredUntilPhase) {
-    return false;
-  }
-  return true;
 }
 
 function runCheck(label: string, fn: () => unknown): boolean {
@@ -170,13 +130,65 @@ function runCheck(label: string, fn: () => unknown): boolean {
   }
 }
 
-function main(): void {
-  const phase = parsePhaseArg();
-  const loaded = loadEnvLocalIfPresent();
+function checkProductionManifest(sourceLabel: string): void {
   console.log(
-    loaded ? `Loaded .env.local (phase=${phase})` : `Checking process.env (phase=${phase})`,
+    `Validating Production runtime manifest from src/lib/env.ts (source: ${sourceLabel})\n`,
   );
 
+  let issues = 0;
+  console.log('Variable status (names only, no values printed):');
+  for (const item of SERVER_ENV_MANIFEST) {
+    const state = classify(item.name);
+    if (item.required) {
+      if (state !== 'FILLED') issues += 1;
+      console.log(`  ${item.name.padEnd(30)} ${state.padEnd(11)} (REQUIRED)`);
+    } else {
+      if (state === 'PLACEHOLDER') issues += 1;
+      console.log(
+        `  ${item.name.padEnd(30)} ${state.padEnd(11)} (optional, default: ${JSON.stringify(item.defaultValue)})`,
+      );
+    }
+  }
+
+  console.log('\nSetup-only variables (must NOT be set in Vercel Production):');
+  for (const name of FORBIDDEN_VERCEL_RUNTIME_VARS) {
+    const state = classify(name);
+    if (state !== 'EMPTY') {
+      issues += 1;
+      console.log(`  ${name.padEnd(30)} PRESENT     (REMOVE from Vercel Production!)`);
+    } else {
+      console.log(`  ${name.padEnd(30)} ABSENT      (OK)`);
+    }
+  }
+
+  console.log('\nsrc/lib/env.ts schema checks:');
+  const appEnvOk = runCheck('getAppEnv() === "production"', () => {
+    const val = getAppEnv();
+    if (val !== 'production') {
+      throw new Error(`Expected APP_ENV=production, got "${val}"`);
+    }
+  });
+  const serverOk = runCheck('getServerEnv()', getServerEnv);
+
+  if (issues > 0 || !appEnvOk || !serverOk) {
+    console.log(`\nProduction check FAILED (${issues} issue(s)).`);
+    process.exit(1);
+  }
+  console.log(
+    '\nProduction check PASSED (all required runtime variables valid, no SEED_* present).',
+  );
+}
+
+function main(): void {
+  const phase = parsePhaseArg();
+  const envInfo = loadScriptEnv(process.argv);
+
+  if (phase === 'production') {
+    checkProductionManifest(envInfo.sourceLabel);
+    return;
+  }
+
+  console.log(`Loaded ${envInfo.sourceLabel} (phase=${phase})`);
   console.log('\nVariable status (names only, no values printed):');
   let filledRequired = 0;
   let failingRequired = 0;
@@ -185,7 +197,9 @@ function main(): void {
 
   for (const spec of ENV_VARS) {
     const rawState = classify(spec.name);
-    const required = isRequiredForPhase(spec, phase);
+    const required =
+      spec.requiredFromPhase <= phase &&
+      (spec.requiredUntilPhase === undefined || phase <= spec.requiredUntilPhase);
 
     if (!required) {
       deferredCount += 1;

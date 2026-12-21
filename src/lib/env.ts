@@ -33,6 +33,40 @@ export type AppEnv = z.infer<typeof appEnvSchema>;
 export type SheetsEnv = z.infer<typeof baseSheetsSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
+export interface EnvVarDescriptor {
+  name: keyof ServerEnv;
+  required: boolean;
+  defaultValue?: string;
+}
+
+/**
+ * Single source of truth for Vercel runtime environment variables,
+ * derived directly from serverEnvSchema (C-02, SRS Section 8).
+ */
+export const SERVER_ENV_MANIFEST: readonly EnvVarDescriptor[] = [
+  { name: 'GOOGLE_SERVICE_ACCOUNT_EMAIL', required: true },
+  { name: 'GOOGLE_PRIVATE_KEY', required: true },
+  { name: 'GOOGLE_SHEET_ID', required: true },
+  { name: 'SESSION_SECRET', required: true },
+  { name: 'BLOB_READ_WRITE_TOKEN', required: true },
+  { name: 'SHOP_NAME', required: true },
+  { name: 'SHOP_ADDRESS', required: true },
+  { name: 'SHOP_PHONE', required: true },
+  { name: 'APP_ENV', required: false, defaultValue: 'development' },
+  { name: 'APP_TIMEZONE', required: false, defaultValue: 'Asia/Kolkata' },
+  { name: 'INVOICE_FOOTER_NOTE', required: false, defaultValue: '' },
+  { name: 'INVOICE_PAPER_SIZE', required: false, defaultValue: 'A4' },
+  { name: 'DEFAULT_COUNTRY_CODE', required: false, defaultValue: '91' },
+];
+
+/** Setup-only variables that MUST NOT be added to Vercel runtime environments. */
+export const FORBIDDEN_VERCEL_RUNTIME_VARS = [
+  'SEED_SUPER_ADMIN_USERNAME',
+  'SEED_SUPER_ADMIN_PASSWORD',
+  'SEED_ADMIN_USERNAME',
+  'SEED_ADMIN_PASSWORD',
+] as const;
+
 /**
  * Loads APP_ENV (development or production, defaults to development).
  */
