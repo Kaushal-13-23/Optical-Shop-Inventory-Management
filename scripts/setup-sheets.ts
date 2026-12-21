@@ -2,41 +2,38 @@
  * Idempotent Google Sheets setup and seed script (DEP-02, FR-LENS-01).
  *
  * Actions:
- * 1. Loads .env.local (if present) without overriding already-set process env vars.
+ * 1. Loads `--env-file <path>` (overriding existing env vars for that run) or `.env.local`.
  * 2. Validates APP_ENV (development | production, default development).
- *    In production, refuses to run unless --confirm-production is passed AND the operator
- *    interactively types the exact spreadsheet title.
- * 3. Validates seed user env vars (username: ^[a-z0-9._-]{3,32}$, password: min 10 chars),
- *    naming failing variables without ever printing their values.
- * 4. Inspects existing worksheets and counts data rows (row 2+).
- * 5. Refuses to mutate if any of the 6 worksheets already has data rows, unless --force is passed.
- * 6. Safely renames or deletes the default empty Sheet1 tab (never deletes it if non-empty).
- * 7. Creates missing worksheets among the 6 required sheets.
- * 8. Writes exact Row 1 column headers per SRS Section 3.
- * 9. Applies enum data-validation dropdowns (rows 2..5000), plain-text phone format, and
- *    warning-only Row 1 header protections.
- * 10. Idempotently seeds two accounts (never overwrites existing users, bcrypt cost 12):
- *     - SEED_SUPER_ADMIN_USERNAME / SEED_SUPER_ADMIN_PASSWORD (SUPER_ADMIN, USR-001)
- *     - SEED_ADMIN_USERNAME / SEED_ADMIN_PASSWORD (ADMIN, USR-002)
- * 11. Seeds the 7 standard lens varieties (FR-LENS-01) if Lens_Catalog is empty.
- *
- * Never prints secrets, passwords, private keys, or the spreadsheet ID.
+ *    In production:
+ *    - Rejects `--force` unconditionally.
+ *    - Requires NEW seed passwords >= 12 characters not matching any dev/weak password.
+ *    - Refuses unless `--confirm-production` is passed AND the operator types the exact title.
+ *    - Refuses if any of the 6 target worksheets already contains data rows.
+ *    - Prints only APP_ENV and the spreadsheet TITLE (never its ID or any secret).
+ * 3. Safely renames or deletes the default empty Sheet1 tab (never deletes it if non-empty).
+ * 4. Creates missing worksheets among the 6 required sheets with exact SRS Section 3 headers.
+ * 5. Applies enum data-validation dropdowns, plain-text phone format, and header protections.
+ * 6. Idempotently seeds SUPER_ADMIN (USR-001) and ADMIN (USR-002), bcrypt cost 12, ACTIVE.
+ * 7. Seeds the 7 standard lens varieties (FR-LENS-01) if Lens_Catalog is empty.
  *
  * Usage:
  *   npm run setup:sheets -- --dry-run
- *   npm run setup:sheets
- *   npm run setup:sheets -- --force
- *   npm run setup:sheets -- --confirm-production
+ *   npm run setup:sheets -- --env-file .env.production.setup --dry-run
+ *   npm run setup:sheets -- --env-file .env.production.setup --confirm-production
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import bcrypt from 'bcryptjs';
 import type { sheets_v4 } from 'googleapis';
 import { nowIstIso } from '../src/lib/dates';
 import { getAppEnv } from '../src/lib/env';
+import {
+  SEED_USER_SPECS,
+  assertForceAllowed,
+  loadScriptEnv,
+  validateSeedUsers,
+} from '../src/lib/script-env';
 import {
   DEFAULT_EMPTY_SHEET_TITLE,
   SHEET_ENUM_VALIDATIONS,
@@ -54,32 +51,7 @@ import {
   writeAllSheetHeaders,
   type SheetName,
 } from '../src/lib/sheets';
-import { STANDARD_LENS_VARIETIES, type LensRecord, type UserRole } from '../src/types/domain';
-
-const USERNAME_RE = /^[a-z0-9._-]{3,32}$/;
-const MIN_PASSWORD_LENGTH = 10;
-
-interface SeedUserSpec {
-  role: UserRole;
-  defaultUserId: string;
-  usernameVar: 'SEED_SUPER_ADMIN_USERNAME' | 'SEED_ADMIN_USERNAME';
-  passwordVar: 'SEED_SUPER_ADMIN_PASSWORD' | 'SEED_ADMIN_PASSWORD';
-}
-
-const SEED_USER_SPECS: readonly SeedUserSpec[] = [
-  {
-    role: 'SUPER_ADMIN',
-    defaultUserId: 'USR-001',
-    usernameVar: 'SEED_SUPER_ADMIN_USERNAME',
-    passwordVar: 'SEED_SUPER_ADMIN_PASSWORD',
-  },
-  {
-    role: 'ADMIN',
-    defaultUserId: 'USR-002',
-    usernameVar: 'SEED_ADMIN_USERNAME',
-    passwordVar: 'SEED_ADMIN_PASSWORD',
-  },
-];
+import { STANDARD_LENS_VARIETIES, type LensRecord } from '../src/types/domain';
 
 const SEED_LENS_DEFS: ReadonlyArray<{
   sku_code: string;
@@ -156,108 +128,12 @@ const ALL_SHEETS: readonly SheetName[] = [
   SHEET_NAMES.STOCK_LOGS,
 ];
 
-function loadEnvLocalIfPresent(): boolean {
-  const envPath = path.resolve(process.cwd(), '.env.local');
-  if (!fs.existsSync(envPath)) {
-    return false;
-  }
-  const content = fs.readFileSync(envPath, 'utf8');
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
-      continue;
-    }
-    const eqIdx = line.indexOf('=');
-    if (eqIdx === -1) {
-      continue;
-    }
-    const key = line.slice(0, eqIdx).trim();
-    if (!key || key in process.env) {
-      continue;
-    }
-    let value = line.slice(eqIdx + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    process.env[key] = value;
-  }
-  return true;
-}
-
 function hasSheetsCredentials(): boolean {
   return Boolean(
     process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
     process.env.GOOGLE_PRIVATE_KEY &&
     process.env.GOOGLE_SHEET_ID,
   );
-}
-
-interface ValidatedSeedUser {
-  role: UserRole;
-  defaultUserId: string;
-  username: string;
-  password: string;
-}
-
-/**
- * Validates seed username/password env vars without ever printing values.
- * Returns validated credentials and any validation errors keyed by variable name only.
- */
-function inspectSeedUsers(): { users: ValidatedSeedUser[]; errors: string[] } {
-  const users: ValidatedSeedUser[] = [];
-  const errors: string[] = [];
-  const seenUsernames = new Map<string, string>();
-
-  for (const spec of SEED_USER_SPECS) {
-    const rawUser = process.env[spec.usernameVar];
-    const rawPass = process.env[spec.passwordVar];
-    let specValid = true;
-
-    if (!rawUser || rawUser.trim().length === 0) {
-      errors.push(`${spec.usernameVar}: missing or empty`);
-      specValid = false;
-    } else if (rawUser.includes('PASTE_') || rawUser.includes('CHANGE_ME')) {
-      errors.push(`${spec.usernameVar}: still contains placeholder`);
-      specValid = false;
-    } else if (!USERNAME_RE.test(rawUser.trim())) {
-      errors.push(
-        `${spec.usernameVar}: must be 3 to 32 characters (lowercase letters, digits, dot, underscore, hyphen)`,
-      );
-      specValid = false;
-    }
-
-    if (!rawPass || rawPass.length === 0) {
-      errors.push(`${spec.passwordVar}: missing or empty`);
-      specValid = false;
-    } else if (rawPass.includes('PASTE_') || rawPass.includes('CHANGE_ME')) {
-      errors.push(`${spec.passwordVar}: still contains placeholder`);
-      specValid = false;
-    } else if (rawPass.length < MIN_PASSWORD_LENGTH) {
-      errors.push(`${spec.passwordVar}: must be at least ${MIN_PASSWORD_LENGTH} characters`);
-      specValid = false;
-    }
-
-    if (specValid && rawUser && rawPass) {
-      const normalized = rawUser.trim();
-      const priorVar = seenUsernames.get(normalized);
-      if (priorVar) {
-        errors.push(`${spec.usernameVar}: must be different from ${priorVar}`);
-      } else {
-        seenUsernames.set(normalized, spec.usernameVar);
-        users.push({
-          role: spec.role,
-          defaultUserId: spec.defaultUserId,
-          username: normalized,
-          password: rawPass,
-        });
-      }
-    }
-  }
-
-  return { users, errors };
 }
 
 function nextUserId(existingIds: ReadonlySet<string>, preferredId: string): string {
@@ -274,11 +150,11 @@ function nextUserId(existingIds: ReadonlySet<string>, preferredId: string): stri
   return `USR-${String(maxNum + 1).padStart(3, '0')}`;
 }
 
-function printOfflinePlan(appEnv: string, seedErrors: readonly string[]): void {
+function printPlannedConfig(appEnv: 'development' | 'production', seedErrors: readonly string[]) {
   console.log(`Environment: APP_ENV=${appEnv}`);
   if (appEnv === 'production') {
     console.log(
-      'Production guard: live run will refuse unless --confirm-production is passed and the exact spreadsheet title is typed interactively.',
+      'Production guard: live run refuses --force, requires --confirm-production and exact spreadsheet title confirmation, requires empty target worksheets, and requires new seed passwords >= 12 characters.',
     );
   } else {
     console.log(
@@ -298,10 +174,6 @@ function printOfflinePlan(appEnv: string, seedErrors: readonly string[]): void {
   for (const t of SHEET_TEXT_COLUMNS) {
     console.log(`  - ${t.sheet} col ${t.columnIndex}`);
   }
-  console.log('\nDefault starter tab handling:');
-  console.log(
-    `  - If "${DEFAULT_EMPTY_SHEET_TITLE}" exists and is completely empty, rename it to the first missing worksheet or delete it after target sheets exist. If non-empty, leave untouched with a warning.`,
-  );
   console.log(
     '\nSeed users (idempotent, bcrypt cost 12, status ACTIVE, never overwrites existing):',
   );
@@ -348,19 +220,20 @@ async function run(): Promise<void> {
   const isDryRun = process.argv.includes('--dry-run');
   const isForce = process.argv.includes('--force');
   const hasConfirmProduction = process.argv.includes('--confirm-production');
-  const envLocalLoaded = loadEnvLocalIfPresent();
+
+  const envInfo = loadScriptEnv(process.argv);
   const appEnv = getAppEnv();
-  const seedCheck = inspectSeedUsers();
+
+  // Never allow --force in production (even on dry-run).
+  assertForceAllowed(appEnv, isForce);
+
+  const seedCheck = validateSeedUsers(process.env, appEnv, envInfo.devSeedPasswords);
 
   if (isDryRun) {
-    console.log('DRY RUN: no changes will be written to Google Sheets.\n');
+    console.log(`DRY RUN: no changes will be written (env source: ${envInfo.sourceLabel}).\n`);
     if (!hasSheetsCredentials()) {
-      console.log(
-        envLocalLoaded
-          ? 'Note: .env.local loaded, but Google Sheets credentials are incomplete; showing offline plan only.\n'
-          : 'Note: .env.local not found and Google Sheets env vars are unset; showing offline plan only.\n',
-      );
-      printOfflinePlan(appEnv, seedCheck.errors);
+      console.log('Note: Google Sheets credentials are incomplete; showing offline plan only.\n');
+      printPlannedConfig(appEnv, seedCheck.errors);
       return;
     }
 
@@ -377,7 +250,8 @@ async function run(): Promise<void> {
       .map((s) => s.properties?.title)
       .filter((t): t is string => typeof t === 'string');
 
-    console.log(`Connected to spreadsheet: "${spreadsheetTitle}"`);
+    console.log(`Environment: APP_ENV=${appEnv}`);
+    console.log(`Connected to spreadsheet title: "${spreadsheetTitle}"`);
     console.log(`Existing tabs (${existingTitles.length}): [${existingTitles.join(', ')}]\n`);
 
     const existingTargets = ALL_SHEETS.filter((name) => existingTitles.includes(name));
@@ -406,14 +280,16 @@ async function run(): Promise<void> {
       );
     }
 
-    if (nonEmptyTargets.length > 0 && !isForce) {
+    if (nonEmptyTargets.length > 0) {
       console.log(
-        `\nData safety guard: live run without --force would refuse because data exists in: ${nonEmptyTargets.join(', ')}.`,
+        appEnv === 'production'
+          ? `\nProduction guard: live run WILL REFUSE because data exists in: ${nonEmptyTargets.join(', ')}.`
+          : `\nData safety guard: live run without --force would refuse because data exists in: ${nonEmptyTargets.join(', ')}.`,
       );
     }
 
     console.log('\nPlanned configuration:');
-    printOfflinePlan(appEnv, seedCheck.errors);
+    printPlannedConfig(appEnv, seedCheck.errors);
     return;
   }
 
@@ -437,11 +313,13 @@ async function run(): Promise<void> {
 
   const spreadsheetTitle = meta.data.properties?.title ?? 'Untitled';
 
-  // Production environment guard
+  // Production environment guard: prints ONLY environment and spreadsheet title.
   if (appEnv === 'production') {
+    console.log(`Environment: APP_ENV=production`);
+    console.log(`Target spreadsheet title: "${spreadsheetTitle}"`);
     if (!hasConfirmProduction) {
       console.error(
-        `Refusing to run: APP_ENV=production targeting "${spreadsheetTitle}". Re-run with --confirm-production and type the exact spreadsheet title to proceed.`,
+        'Refusing to run: pass --confirm-production and interactively confirm the exact spreadsheet title.',
       );
       process.exit(1);
     }
@@ -450,6 +328,8 @@ async function run(): Promise<void> {
       console.error('Refusing to run: spreadsheet title confirmation did not match.');
       process.exit(1);
     }
+  } else {
+    console.log(`Environment: APP_ENV=${appEnv} | Spreadsheet title: "${spreadsheetTitle}"`);
   }
 
   const existingByTitle = new Map<string, { sheetId: number; hasHeaderProtection: boolean }>();
@@ -464,20 +344,20 @@ async function run(): Promise<void> {
     }
   }
 
-  // Data safety guard: refuse if any target worksheet already has data rows, unless --force
+  // Data safety guard: in production, ALWAYS refuse if any target sheet has data rows.
   const existingTargets = ALL_SHEETS.filter((name) => existingByTitle.has(name));
   const dataCounts = await countDataRowsBySheet(existingTargets);
   const nonEmptyTargets = existingTargets.filter((name) => (dataCounts[name] ?? 0) > 0);
 
-  if (nonEmptyTargets.length > 0 && !isForce) {
+  if (nonEmptyTargets.length > 0 && (appEnv === 'production' || !isForce)) {
     const summary = nonEmptyTargets.map((n) => `${n} (${dataCounts[n]} row(s))`).join(', ');
     console.error(
-      `Refusing to run: existing data rows detected in [${summary}]. Re-run with --force (development only) to update schema/protections idempotently without duplicating seed rows.`,
+      appEnv === 'production'
+        ? `Refusing to run in production: existing data rows detected in [${summary}].`
+        : `Refusing to run: existing data rows detected in [${summary}]. Re-run with --force (development only) to update schema/protections idempotently without duplicating seed rows.`,
     );
     process.exit(1);
   }
-
-  console.log(`Setting up spreadsheet: "${spreadsheetTitle}" (APP_ENV=${appEnv})`);
 
   // Safely rename or delete default empty Sheet1
   let sheet1ToDeleteId: number | null = null;
@@ -580,24 +460,17 @@ async function run(): Promise<void> {
 
   // 3. Apply frozen headers, formatting, protections, enum validations, and text formats
   const formatRequests: sheets_v4.Schema$Request[] = [];
-
   for (const title of ALL_SHEETS) {
     const info = existingByTitle.get(title);
-    if (!info) {
-      continue;
-    }
+    if (!info) continue;
     const colCount = SHEET_HEADERS[title].length;
 
     formatRequests.push({
       updateSheetProperties: {
-        properties: {
-          sheetId: info.sheetId,
-          gridProperties: { frozenRowCount: 1 },
-        },
+        properties: { sheetId: info.sheetId, gridProperties: { frozenRowCount: 1 } },
         fields: 'gridProperties.frozenRowCount',
       },
     });
-
     formatRequests.push({
       repeatCell: {
         range: {
@@ -616,7 +489,6 @@ async function run(): Promise<void> {
         fields: 'userEnteredFormat(backgroundColor,textFormat.bold)',
       },
     });
-
     if (!info.hasHeaderProtection) {
       formatRequests.push({
         addProtectedRange: {
@@ -638,9 +510,7 @@ async function run(): Promise<void> {
 
   for (const v of SHEET_ENUM_VALIDATIONS) {
     const info = existingByTitle.get(v.sheet);
-    if (!info) {
-      continue;
-    }
+    if (!info) continue;
     formatRequests.push({
       setDataValidation: {
         range: {
@@ -664,9 +534,7 @@ async function run(): Promise<void> {
 
   for (const t of SHEET_TEXT_COLUMNS) {
     const info = existingByTitle.get(t.sheet);
-    if (!info) {
-      continue;
-    }
+    if (!info) continue;
     formatRequests.push({
       repeatCell: {
         range: {
@@ -676,11 +544,7 @@ async function run(): Promise<void> {
           startColumnIndex: t.columnIndex,
           endColumnIndex: t.columnIndex + 1,
         },
-        cell: {
-          userEnteredFormat: {
-            numberFormat: { type: 'TEXT' },
-          },
-        },
+        cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' } } },
         fields: 'userEnteredFormat.numberFormat',
       },
     });

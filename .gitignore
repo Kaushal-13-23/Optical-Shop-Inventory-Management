@@ -13,7 +13,9 @@ build/
 
 # Environment & secrets (never commit real values)
 .env*
+.env.production.setup
 !.env.example
+!.env.production.setup.example
 
 # Private keys & service accounts
 *.pem
