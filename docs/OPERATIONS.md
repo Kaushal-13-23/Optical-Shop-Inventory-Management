@@ -56,3 +56,32 @@ Practical daily handbook for store staff (`ADMIN`) and the shop owner (`SUPER_AD
 - **WhatsApp Web / Desktop unavailable:** Use **Download PDF** or **Print Bill** so the customer leaves with a copy immediately, then re-send via **Send via WhatsApp** from `/invoices` once WhatsApp is back online.
 - **Reconciliation notice after a bill (`Stock_Logs` warning):** Keep the invoice number and contact the technical owner to verify `Stock_Logs` using the non-PII `STOCK_LOG_RECONCILIATION_REQUIRED` entry in Vercel server logs.
 - **Never edit `Invoices` or `Stock_Logs` manually in Google Sheets.** Use the app for all daily operations.
+
+## 7. Production Environment Variable Checklist (Owner Reference, Names Only)
+
+Derived from `SERVER_ENV_MANIFEST` in `src/lib/env.ts`. Never paste values into chat or commit them to Git.
+
+**Required (no default):**
+- `GOOGLE_SERVICE_ACCOUNT_EMAIL`
+- `GOOGLE_PRIVATE_KEY`
+- `GOOGLE_SHEET_ID`
+- `SESSION_SECRET`
+- `BLOB_READ_WRITE_TOKEN`
+- `SHOP_NAME`
+- `SHOP_ADDRESS`
+- `SHOP_PHONE`
+
+**Optional (with defaults):**
+- `APP_ENV` (default `development`; set to `production` on Vercel Production)
+- `APP_TIMEZONE` (default `Asia/Kolkata`)
+- `INVOICE_FOOTER_NOTE` (default `""`)
+- `INVOICE_PAPER_SIZE` (default `A4`, or `A5`)
+- `DEFAULT_COUNTRY_CODE` (default `91`)
+
+**Must NOT be added to Vercel runtime environments:**
+- `SEED_SUPER_ADMIN_USERNAME`
+- `SEED_SUPER_ADMIN_PASSWORD`
+- `SEED_ADMIN_USERNAME`
+- `SEED_ADMIN_PASSWORD`
+
+After deployment, run the read-only smoke test: `npm run smoke -- --url https://<your-deployed-site>`.
