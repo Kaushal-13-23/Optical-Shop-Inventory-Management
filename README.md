@@ -87,7 +87,57 @@ npm run setup:sheets -- --env-file .env.production.setup --confirm-production
 npm run verify:sheets -- --env-file .env.production.setup
 ```
 
-5. Securely delete `.env.production.setup` immediately afterwards.
+5. Securely delete `.env.production.setup` immediately afterwards (PowerShell):
+
+```powershell
+$p = (Resolve-Path .env.production.setup).Path
+$len = (Get-Item $p).Length
+[System.IO.File]::WriteAllBytes($p, (New-Object byte[] $len))
+Remove-Item -Force $p
+Test-Path .env.production.setup
+```
+
+> **SSD note:** Overwriting a file in place is best-effort on SSDs due to wear levelling. Store your production service account key and passwords in a password manager rather than on disk.
+
+### Vercel Production Environment Variable Checklist (Derived from `src/lib/env.ts`)
+
+Validate any local production env file before pasting into Vercel:
+
+```bash
+npm run check:env -- --phase production --env-file .env.production
+```
+
+**Required (no default):**
+
+- `GOOGLE_SERVICE_ACCOUNT_EMAIL`
+- `GOOGLE_PRIVATE_KEY` (keep escaped `\n` sequences)
+- `GOOGLE_SHEET_ID`
+- `SESSION_SECRET` (fresh 48+ byte value, unique to Production)
+- `BLOB_READ_WRITE_TOKEN` (Production Blob store)
+- `SHOP_NAME`
+- `SHOP_ADDRESS`
+- `SHOP_PHONE`
+
+**Optional (with defaults in `src/lib/env.ts`):**
+
+- `APP_ENV` (default: `development` — **explicitly set to `production` on Vercel Production**)
+- `APP_TIMEZONE` (default: `Asia/Kolkata`)
+- `INVOICE_FOOTER_NOTE` (default: `""`)
+- `INVOICE_PAPER_SIZE` (default: `A4`; accepts `A4` or `A5`)
+- `DEFAULT_COUNTRY_CODE` (default: `91`)
+
+**Must NOT be added to Vercel runtime environments:**
+
+- `SEED_SUPER_ADMIN_USERNAME`
+- `SEED_SUPER_ADMIN_PASSWORD`
+- `SEED_ADMIN_USERNAME`
+- `SEED_ADMIN_PASSWORD`
+
+### Post-Deployment Smoke Test (Read-Only)
+
+```bash
+npm run smoke -- --url https://<your-deployed-site>
+```
 
 ## 4. Local Development & Quality Checks
 
